@@ -13,25 +13,35 @@ import 'support/document_fixtures.dart';
 Future<Uint8List> makePdf(int pages, {String title = 'Prueba'}) async {
   final inputs = <PdfPageInput>[];
   for (var i = 0; i < pages; i++) {
-    final page = DocumentFixtures.renderPage(width: 300, height: 420, withTable: false);
-    inputs.add(PdfPageInput(
-      jpeg: DocumentFixtures.encodeJpeg(page, quality: 70),
-      imageWidth: 300,
-      imageHeight: 420,
-      ocrLines: [OcrLine('Pagina ${i + 1}', 30, 30, 120, 16)],
-    ));
+    final page = DocumentFixtures.renderPage(
+      width: 300,
+      height: 420,
+      withTable: false,
+    );
+    inputs.add(
+      PdfPageInput(
+        jpeg: DocumentFixtures.encodeJpeg(page, quality: 70),
+        imageWidth: 300,
+        imageHeight: 420,
+        ocrLines: [OcrLine('Pagina ${i + 1}', 30, 30, 120, 16)],
+      ),
+    );
   }
-  return PdfBuilder.build(pages: inputs, title: title, pageSize: PdfPageSize.a4);
+  return PdfBuilder.build(
+    pages: inputs,
+    title: title,
+    pageSize: PdfPageSize.a4,
+  );
 }
 
 /// Texto extraible de un PDF, para comprobar que las paginas son las esperadas.
 ///
 /// El extractor separa cada palabra con un salto de linea, asi que se
 /// normaliza a espacios antes de comparar.
-List<String> textOf(Uint8List pdf, {String? password}) => PdfTools
-    .extractText(pdf, password: password)
-    .map((t) => t.replaceAll(RegExp(r'\s+'), ' ').trim())
-    .toList();
+List<String> textOf(Uint8List pdf, {String? password}) => PdfTools.extractText(
+  pdf,
+  password: password,
+).map((t) => t.replaceAll(RegExp(r'\s+'), ' ').trim()).toList();
 
 void main() {
   group('Creacion de PDF', () {
@@ -77,7 +87,9 @@ void main() {
 
     test('exige al menos dos ficheros', () async {
       expect(
-        () => PdfTools.merge([Uint8List.fromList([0x25, 0x50, 0x44, 0x46])]),
+        () => PdfTools.merge([
+          Uint8List.fromList([0x25, 0x50, 0x44, 0x46]),
+        ]),
         throwsA(isA<AppFailure>()),
       );
     });
@@ -104,10 +116,12 @@ void main() {
       expect(text, isNot(contains('Pagina 2')));
     });
 
-    test('ignora indices fuera de rango pero conserva los validos', () async {
+    test('rechaza indices fuera de rango sin exportar parcialmente', () async {
       final pdf = await makePdf(3);
-      final extracted = await PdfTools.extractPages(pdf, [0, 99]);
-      expect(PdfTools.pageCount(extracted), 1);
+      await expectLater(
+        PdfTools.extractPages(pdf, [0, 99]),
+        throwsA(isA<AppFailure>()),
+      );
     });
 
     test('sin paginas validas avisa en vez de crear un PDF vacio', () async {
@@ -172,7 +186,10 @@ void main() {
 
     test('un orden vacio se rechaza', () async {
       final pdf = await makePdf(2);
-      expect(() => PdfTools.reorderPages(pdf, const []), throwsA(isA<AppFailure>()));
+      expect(
+        () => PdfTools.reorderPages(pdf, const []),
+        throwsA(isA<AppFailure>()),
+      );
     });
   });
 
@@ -197,7 +214,10 @@ void main() {
       final rotated = await PdfTools.rotatePages(pdf, {1}, 2);
 
       expect(await rotationOf(rotated, 0), sf.PdfPageRotateAngle.rotateAngle0);
-      expect(await rotationOf(rotated, 1), sf.PdfPageRotateAngle.rotateAngle180);
+      expect(
+        await rotationOf(rotated, 1),
+        sf.PdfPageRotateAngle.rotateAngle180,
+      );
       expect(await rotationOf(rotated, 2), sf.PdfPageRotateAngle.rotateAngle0);
     });
 
@@ -218,25 +238,36 @@ void main() {
     });
 
     test('con la contrasena correcta se lee el contenido', () async {
-      final protected =
-          await PdfTools.protect(await makePdf(1), userPassword: 'clave1234');
-      expect(textOf(protected, password: 'clave1234').join(), contains('Pagina 1'));
+      final protected = await PdfTools.protect(
+        await makePdf(1),
+        userPassword: 'clave1234',
+      );
+      expect(
+        textOf(protected, password: 'clave1234').join(),
+        contains('Pagina 1'),
+      );
     });
 
     test('una contrasena incorrecta da un error claro', () async {
-      final protected =
-          await PdfTools.protect(await makePdf(1), userPassword: 'buena');
+      final protected = await PdfTools.protect(
+        await makePdf(1),
+        userPassword: 'buena',
+      );
       expect(
         () => PdfTools.pageCount(protected, password: 'mala'),
-        throwsA(isA<AppFailure>()
-            .having((f) => f.kind, 'tipo', FailureKind.pdf)
-            .having((f) => f.retryable, 'reintentable', isFalse)),
+        throwsA(
+          isA<AppFailure>()
+              .having((f) => f.kind, 'tipo', FailureKind.pdf)
+              .having((f) => f.retryable, 'reintentable', isFalse),
+        ),
       );
     });
 
     test('quitar la proteccion devuelve un PDF abierto', () async {
-      final protected =
-          await PdfTools.protect(await makePdf(2), userPassword: 'abrir');
+      final protected = await PdfTools.protect(
+        await makePdf(2),
+        userPassword: 'abrir',
+      );
       final open = await PdfTools.removeProtection(protected, 'abrir');
 
       expect(PdfTools.needsPassword(open), isFalse);
@@ -278,8 +309,13 @@ void main() {
       final basura = Uint8List.fromList(List.filled(1024, 7));
       expect(
         () => PdfTools.pageCount(basura),
-        throwsA(isA<AppFailure>().having((f) => f.message, 'mensaje',
-            contains('PDF'))),
+        throwsA(
+          isA<AppFailure>().having(
+            (f) => f.message,
+            'mensaje',
+            contains('PDF'),
+          ),
+        ),
       );
     });
   });
@@ -296,7 +332,10 @@ void main() {
       final rotated = await PdfTools.rotatePages(selection, const {}, 1);
       expect(PdfTools.pageCount(rotated), 3);
 
-      final protected = await PdfTools.protect(rotated, userPassword: 'final123');
+      final protected = await PdfTools.protect(
+        rotated,
+        userPassword: 'final123',
+      );
       expect(PdfTools.needsPassword(protected), isTrue);
       expect(PdfTools.pageCount(protected, password: 'final123'), 3);
     });

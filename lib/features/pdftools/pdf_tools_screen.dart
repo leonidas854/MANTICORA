@@ -17,6 +17,7 @@ import '../../export/export_service.dart';
 import '../../export/file_saver.dart';
 import '../../export/pdf_builder.dart';
 import '../../export/pdf_tools.dart';
+import '../../export/pdf_word_service.dart';
 import '../../imaging/pipeline.dart';
 import '../../widgets/common.dart';
 
@@ -45,23 +46,72 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
   @override
   Widget build(BuildContext context) {
     final tools = <_Tool>[
-      _Tool(Icons.merge_type, 'Unir PDF', 'Combina varios PDF en uno solo', _merge),
-      _Tool(Icons.call_split, 'Dividir PDF', 'Separa en varios ficheros', _split),
-      _Tool(Icons.content_cut, 'Extraer paginas', 'Crea un PDF con las paginas que elijas',
-          _extract),
-      _Tool(Icons.delete_sweep_outlined, 'Eliminar paginas', 'Quita paginas del PDF',
-          _deletePages),
-      _Tool(Icons.compress, 'Comprimir PDF', 'Reduce el tamano del fichero', _compress),
-      _Tool(Icons.rotate_90_degrees_cw, 'Girar paginas', 'Gira todas las paginas',
-          _rotate),
-      _Tool(Icons.lock_outline, 'Proteger con contrasena', 'Cifrado AES-256', _protect),
-      _Tool(Icons.lock_open, 'Quitar contrasena', 'Necesitas conocer la actual',
-          _unprotect),
-      _Tool(Icons.description_outlined, 'PDF a Word', 'Extrae el texto a un .docx',
-          _pdfToWord),
-      _Tool(Icons.image_outlined, 'PDF a imagenes', 'Una imagen por pagina', _pdfToImages),
-      _Tool(Icons.picture_as_pdf_outlined, 'Imagenes a PDF', 'Crea un PDF desde fotos',
-          _imagesToPdf),
+      _Tool(
+        Icons.merge_type,
+        'Unir PDF',
+        'Combina varios PDF en uno solo',
+        _merge,
+      ),
+      _Tool(
+        Icons.call_split,
+        'Dividir PDF',
+        'Separa en varios ficheros',
+        _split,
+      ),
+      _Tool(
+        Icons.content_cut,
+        'Extraer paginas',
+        'Crea un PDF con las paginas que elijas',
+        _extract,
+      ),
+      _Tool(
+        Icons.delete_sweep_outlined,
+        'Eliminar paginas',
+        'Quita paginas del PDF',
+        _deletePages,
+      ),
+      _Tool(
+        Icons.compress,
+        'Comprimir PDF',
+        'Reduce el tamano del fichero',
+        _compress,
+      ),
+      _Tool(
+        Icons.rotate_90_degrees_cw,
+        'Girar paginas',
+        'Gira todas las paginas',
+        _rotate,
+      ),
+      _Tool(
+        Icons.lock_outline,
+        'Proteger con contrasena',
+        'Cifrado AES-256',
+        _protect,
+      ),
+      _Tool(
+        Icons.lock_open,
+        'Quitar contrasena',
+        'Necesitas conocer la actual',
+        _unprotect,
+      ),
+      _Tool(
+        Icons.description_outlined,
+        'PDF a Word',
+        'Extrae el texto a un .docx',
+        _pdfToWord,
+      ),
+      _Tool(
+        Icons.image_outlined,
+        'PDF a imagenes',
+        'Una imagen por pagina',
+        _pdfToImages,
+      ),
+      _Tool(
+        Icons.picture_as_pdf_outlined,
+        'Imagenes a PDF',
+        'Crea un PDF desde fotos',
+        _imagesToPdf,
+      ),
     ];
 
     return Scaffold(
@@ -74,11 +124,14 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
           final t = tools[i];
           return ListTile(
             leading: CircleAvatar(
-              backgroundColor:
-                  Theme.of(context).colorScheme.primary.withValues(alpha: 0.12),
+              backgroundColor: Theme.of(context).colorScheme.primary
+                  .withValues(alpha: 0.12),
               child: Icon(t.icon, color: Theme.of(context).colorScheme.primary),
             ),
-            title: Text(t.title, style: const TextStyle(fontWeight: FontWeight.w600)),
+            title: Text(
+              t.title,
+              style: const TextStyle(fontWeight: FontWeight.w600),
+            ),
             subtitle: Text(t.subtitle),
             trailing: const Icon(Icons.chevron_right),
             onTap: t.action,
@@ -105,14 +158,14 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
 
   /// Selecciona un unico PDF.
   Future<PlatformFile?> _pickPdf() => ErrorOrchestrator.guard<PlatformFile?>(
-        'Abriendo el selector de ficheros',
-        () => FilePicker.pickFile(
-          type: FileType.custom,
-          allowedExtensions: ['pdf'],
-          dialogTitle: 'Selecciona un PDF',
-        ),
-        tag: _tag,
-      );
+    'Abriendo el selector de ficheros',
+    () => FilePicker.pickFile(
+      type: FileType.custom,
+      allowedExtensions: ['pdf'],
+      dialogTitle: 'Selecciona un PDF',
+    ),
+    tag: _tag,
+  );
 
   /// Cuenta las paginas avisando con un mensaje claro si el PDF no sirve.
   Future<int?> _countPages(Uint8List bytes, String? password) =>
@@ -134,19 +187,23 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
   Future<String?> _passwordIfNeeded(Uint8List bytes) async {
     if (!PdfTools.needsPassword(bytes)) return null;
     if (!mounted) return null;
-    return promptText(context,
-        title: 'PDF protegido',
-        label: 'Contrasena',
-        confirmLabel: 'Abrir',
-        obscure: true);
+    return promptText(
+      context,
+      title: 'PDF protegido',
+      label: 'Contrasena',
+      confirmLabel: 'Abrir',
+      obscure: true,
+    );
   }
 
   Future<void> _deliver(String fileName, Uint8List bytes) async {
     if (bytes.isEmpty) {
-      ErrorOrchestrator.notify(const AppFailure(
-        kind: FailureKind.pdf,
-        message: 'El fichero generado ha salido vacio.',
-      ));
+      ErrorOrchestrator.notify(
+        const AppFailure(
+          kind: FailureKind.pdf,
+          message: 'El fichero generado ha salido vacio.',
+        ),
+      );
       return;
     }
     final file = await ErrorOrchestrator.guard<File>(
@@ -172,12 +229,16 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
               padding: const EdgeInsets.all(16),
               child: Column(
                 children: [
-                  Text(fileName,
-                      textAlign: TextAlign.center,
-                      style: const TextStyle(fontWeight: FontWeight.w700)),
+                  Text(
+                    fileName,
+                    textAlign: TextAlign.center,
+                    style: const TextStyle(fontWeight: FontWeight.w700),
+                  ),
                   const SizedBox(height: 4),
-                  Text(formatBytes(bytes.length),
-                      style: Theme.of(ctx).textTheme.bodySmall),
+                  Text(
+                    formatBytes(bytes.length),
+                    style: Theme.of(ctx).textTheme.bodySmall,
+                  ),
                 ],
               ),
             ),
@@ -200,8 +261,12 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
                   tag: _tag,
                 );
                 if (mounted) {
-                  showMessage(context,
-                      saved == null ? 'Guardado cancelado' : 'Guardado correctamente');
+                  showMessage(
+                    context,
+                    saved == null
+                        ? 'Guardado cancelado'
+                        : 'Guardado correctamente',
+                  );
                 }
               },
             ),
@@ -219,26 +284,31 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     final repo = ref.read(repositoryProvider);
     final settings = ref.read(settingsProvider);
 
-    final bytes = await runWithProgress<Uint8List?>(context, 'Uniendo documentos...',
-        (setMessage) async {
-      final parts = <Uint8List>[];
-      for (var i = 0; i < widget.preselectedDocumentIds.length; i++) {
-        setMessage('Documento ${i + 1} de ${widget.preselectedDocumentIds.length}...');
-        final doc = await repo.getDocument(widget.preselectedDocumentIds[i]);
-        if (doc == null || doc.pages.isEmpty) continue;
-        final export = await ExportService.instance.toPdf(
-          doc,
-          pageSize: settings.pdfPageSize,
-          quality: settings.pdfQuality,
-          searchableText: settings.searchablePdf,
-        );
-        parts.add(await export.file.readAsBytes());
-      }
-      if (parts.isEmpty) return null;
-      if (parts.length == 1) return parts.first;
-      setMessage('Combinando...');
-      return PdfTools.merge(parts);
-    });
+    final bytes = await runWithProgress<Uint8List?>(
+      context,
+      'Uniendo documentos...',
+      (setMessage) async {
+        final parts = <Uint8List>[];
+        for (var i = 0; i < widget.preselectedDocumentIds.length; i++) {
+          setMessage(
+            'Documento ${i + 1} de ${widget.preselectedDocumentIds.length}...',
+          );
+          final doc = await repo.getDocument(widget.preselectedDocumentIds[i]);
+          if (doc == null || doc.pages.isEmpty) continue;
+          final export = await ExportService.instance.toPdf(
+            doc,
+            pageSize: settings.pdfPageSize,
+            quality: settings.pdfQuality,
+            searchableText: settings.searchablePdf,
+          );
+          parts.add(await export.file.readAsBytes());
+        }
+        if (parts.isEmpty) return null;
+        if (parts.length == 1) return parts.first;
+        setMessage('Combinando...');
+        return PdfTools.merge(parts);
+      },
+    );
 
     if (bytes == null) {
       if (mounted) showMessage(context, 'No hay nada que unir', error: true);
@@ -257,8 +327,9 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     }
     if (!mounted) return;
 
-    final bytes = await runWithProgress<Uint8List?>(context, 'Uniendo PDF...',
-        (setMessage) async {
+    final bytes = await runWithProgress<Uint8List?>(context, 'Uniendo PDF...', (
+      setMessage,
+    ) async {
       final parts = <Uint8List>[];
       final passwords = <String?>[];
       for (final f in files) {
@@ -284,17 +355,22 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     final total = await _countPages(source, password);
     if (total == null || !mounted) return;
 
-    final answer = await promptText(context,
-        title: 'Dividir PDF',
-        label: 'Paginas por fichero (total: $total)',
-        initial: '1',
-        confirmLabel: 'Dividir');
+    final answer = await promptText(
+      context,
+      title: 'Dividir PDF',
+      label: 'Paginas por fichero (total: $total)',
+      initial: '1',
+      confirmLabel: 'Dividir',
+    );
     final perChunk = int.tryParse(answer ?? '');
     if (perChunk == null || perChunk < 1 || !mounted) return;
 
-    final parts = await runWithProgress<List<Uint8List>>(context, 'Dividiendo...',
-        (_) => PdfTools.splitEvery(source, perChunk, password: password),
-        tag: _tag);
+    final parts = await runWithProgress<List<Uint8List>>(
+      context,
+      'Dividiendo...',
+      (_) => PdfTools.splitEvery(source, perChunk, password: password),
+      tag: _tag,
+    );
     if (parts == null || !mounted) return;
 
     final base = p.basenameWithoutExtension(file.name);
@@ -305,20 +381,20 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
   }
 
   Future<void> _extract() => _pageSubsetOperation(
-        title: 'Extraer paginas',
-        label: 'Paginas a extraer (ej. 1-3,5)',
-        suffix: 'extraido',
-        run: (bytes, indices, password) =>
-            PdfTools.extractPages(bytes, indices, password: password),
-      );
+    title: 'Extraer paginas',
+    label: 'Paginas a extraer (ej. 1-3,5)',
+    suffix: 'extraido',
+    run: (bytes, indices, password) =>
+        PdfTools.extractPages(bytes, indices, password: password),
+  );
 
   Future<void> _deletePages() => _pageSubsetOperation(
-        title: 'Eliminar paginas',
-        label: 'Paginas a eliminar (ej. 2,4-6)',
-        suffix: 'sin-paginas',
-        run: (bytes, indices, password) =>
-            PdfTools.deletePages(bytes, indices.toSet(), password: password),
-      );
+    title: 'Eliminar paginas',
+    label: 'Paginas a eliminar (ej. 2,4-6)',
+    suffix: 'sin-paginas',
+    run: (bytes, indices, password) =>
+        PdfTools.deletePages(bytes, indices.toSet(), password: password),
+  );
 
   Future<void> _pageSubsetOperation({
     required String title,
@@ -335,8 +411,12 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     final total = await _countPages(source, password);
     if (total == null || !mounted) return;
 
-    final answer = await promptText(context,
-        title: title, label: '$label · $total paginas', confirmLabel: 'Aplicar');
+    final answer = await promptText(
+      context,
+      title: title,
+      label: '$label · $total paginas',
+      confirmLabel: 'Aplicar',
+    );
     if (answer == null || !mounted) return;
 
     final indices = parsePageRanges(answer, total);
@@ -346,10 +426,16 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     }
 
     final result = await runWithProgress<Uint8List>(
-        context, 'Procesando...', (_) => run(source, indices, password),
-        tag: _tag);
+      context,
+      'Procesando...',
+      (_) => run(source, indices, password),
+      tag: _tag,
+    );
     if (result == null || !mounted) return;
-    await _deliver('${p.basenameWithoutExtension(file.name)}-$suffix.pdf', result);
+    await _deliver(
+      '${p.basenameWithoutExtension(file.name)}-$suffix.pdf',
+      result,
+    );
   }
 
   Future<void> _compress() async {
@@ -366,8 +452,10 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
           children: [
             const Padding(
               padding: EdgeInsets.all(16),
-              child: Text('Nivel de compresion',
-                  style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16)),
+              child: Text(
+                'Nivel de compresion',
+                style: TextStyle(fontWeight: FontWeight.w700, fontSize: 16),
+              ),
             ),
             for (final q in PdfQuality.values)
               ListTile(
@@ -387,13 +475,16 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
       PdfQuality.low => 100.0,
     };
 
-    final result = await runWithProgress<Uint8List>(context, 'Comprimiendo...',
-        (setMessage) => PdfTools.compress(
-              source,
-              dpi: dpi,
-              jpegQuality: level.jpegQuality,
-              onPage: (done) => setMessage('Pagina $done...'),
-            ));
+    final result = await runWithProgress<Uint8List>(
+      context,
+      'Comprimiendo...',
+      (setMessage) => PdfTools.compress(
+        source,
+        dpi: dpi,
+        jpegQuality: level.jpegQuality,
+        onPage: (done) => setMessage('Pagina $done...'),
+      ),
+    );
     if (result == null || !mounted) return;
 
     final saved = source.length - result.length;
@@ -436,11 +527,17 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     );
     if (turns == null || !mounted) return;
 
-    final result = await runWithProgress<Uint8List>(context, 'Girando paginas...',
-        (_) => PdfTools.rotatePages(source, const {}, turns, password: password),
-        tag: _tag);
+    final result = await runWithProgress<Uint8List>(
+      context,
+      'Girando paginas...',
+      (_) => PdfTools.rotatePages(source, const {}, turns, password: password),
+      tag: _tag,
+    );
     if (result == null || !mounted) return;
-    await _deliver('${p.basenameWithoutExtension(file.name)}-girado.pdf', result);
+    await _deliver(
+      '${p.basenameWithoutExtension(file.name)}-girado.pdf',
+      result,
+    );
   }
 
   Future<void> _protect() async {
@@ -451,21 +548,29 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     final current = await _passwordIfNeeded(source);
     if (!mounted) return;
 
-    final password = await promptText(context,
-        title: 'Proteger PDF',
-        label: 'Contrasena nueva',
-        confirmLabel: 'Proteger',
-        obscure: true);
+    final password = await promptText(
+      context,
+      title: 'Proteger PDF',
+      label: 'Contrasena nueva',
+      confirmLabel: 'Proteger',
+      obscure: true,
+    );
     if (password == null || !mounted) return;
 
     final result = await runWithProgress<Uint8List>(
-        context,
-        'Cifrando...',
-        (_) => PdfTools.protect(source,
-            userPassword: password, currentPassword: current));
+      context,
+      'Cifrando...',
+      (_) => PdfTools.protect(
+        source,
+        userPassword: password,
+        currentPassword: current,
+      ),
+    );
     if (result == null || !mounted) return;
     await _deliver(
-        '${p.basenameWithoutExtension(file.name)}-protegido.pdf', result);
+      '${p.basenameWithoutExtension(file.name)}-protegido.pdf',
+      result,
+    );
   }
 
   Future<void> _unprotect() async {
@@ -474,11 +579,13 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     final source = await _bytesOf(file);
     if (source == null || !mounted) return;
 
-    final password = await promptText(context,
-        title: 'Quitar contrasena',
-        label: 'Contrasena actual',
-        confirmLabel: 'Quitar',
-        obscure: true);
+    final password = await promptText(
+      context,
+      title: 'Quitar contrasena',
+      label: 'Contrasena actual',
+      confirmLabel: 'Quitar',
+      obscure: true,
+    );
     if (password == null || !mounted) return;
 
     final result = await runWithProgress<Uint8List>(
@@ -488,7 +595,10 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
       tag: _tag,
     );
     if (result == null || !mounted) return;
-    await _deliver('${p.basenameWithoutExtension(file.name)}-sin-clave.pdf', result);
+    await _deliver(
+      '${p.basenameWithoutExtension(file.name)}-sin-clave.pdf',
+      result,
+    );
   }
 
   Future<void> _pdfToWord() async {
@@ -499,18 +609,49 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     final password = await _passwordIfNeeded(source);
     if (!mounted) return;
 
-    final result = await runWithProgress<Uint8List>(context, 'Extrayendo texto...',
-        (setMessage) async {
-      final texts = PdfTools.extractText(source, password: password)
-          .map(PdfTools.normalizeExtractedText)
-          .toList();
-      setMessage('Creando documento Word...');
-      return DocxBuilder.build(
-        pages: [for (final t in texts) DocxPageInput(text: t)],
+    if (PdfTools.needsPassword(source) && password == null) return;
+    final mode = await showDialog<DocxMode>(
+      context: context,
+      builder: (context) => SimpleDialog(
+        title: const Text('Contenido del Word'),
+        children: [
+          for (final option in const [
+            (
+              DocxMode.textAndImages,
+              'Página original y texto editable',
+              'Conserva cada página como imagen y añade su texto debajo.',
+            ),
+            (
+              DocxMode.textOnly,
+              'Solo texto editable',
+              'Extrae texto digital y reconoce las páginas escaneadas.',
+            ),
+            (
+              DocxMode.imagesOnly,
+              'Solo páginas como imágenes',
+              'Conserva la apariencia; el texto no será editable.',
+            ),
+          ])
+            ListTile(
+              title: Text(option.$2),
+              subtitle: Text(option.$3),
+              onTap: () => Navigator.pop(context, option.$1),
+            ),
+        ],
+      ),
+    );
+    if (mode == null || !mounted) return;
+    final result = await runWithProgress<Uint8List>(
+      context,
+      'Leyendo el PDF…',
+      (setMessage) => PdfWordService().convert(
+        source,
+        password: password,
         title: p.basenameWithoutExtension(file.name),
-        mode: DocxMode.textOnly,
-      );
-    });
+        mode: mode,
+        onProgress: setMessage,
+      ),
+    );
     if (result == null || !mounted) return;
 
     await _deliver('${p.basenameWithoutExtension(file.name)}.docx', result);
@@ -523,17 +664,23 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     if (source == null || !mounted) return;
 
     final rasters = await runWithProgress<List<RasterPage>>(
-        context,
-        'Convirtiendo paginas...',
-        (setMessage) => PdfTools.rasterize(source,
-            dpi: 200, onPage: (done) => setMessage('Pagina $done...')));
+      context,
+      'Convirtiendo paginas...',
+      (setMessage) => PdfTools.rasterize(
+        source,
+        dpi: 200,
+        onPage: (done) => setMessage('Pagina $done...'),
+      ),
+    );
     if (rasters == null || rasters.isEmpty || !mounted) return;
 
     final dir = await StorageService.instance.exportsDir;
     final base = p.basenameWithoutExtension(file.name);
     final out = <File>[];
     for (var i = 0; i < rasters.length; i++) {
-      final f = File(p.join(dir.path, '$base-${'${i + 1}'.padLeft(3, '0')}.jpg'));
+      final f = File(
+        p.join(dir.path, '$base-${'${i + 1}'.padLeft(3, '0')}.jpg'),
+      );
       await f.writeAsBytes(rasters[i].jpeg, flush: true);
       out.add(f);
     }
@@ -548,8 +695,9 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
     );
     if (files.isEmpty || !mounted) return;
 
-    final bytes = await runWithProgress<Uint8List>(context, 'Creando PDF...',
-        (setMessage) async {
+    final bytes = await runWithProgress<Uint8List>(context, 'Creando PDF...', (
+      setMessage,
+    ) async {
       final inputs = <PdfPageInput>[];
       for (var i = 0; i < files.length; i++) {
         setMessage('Imagen ${i + 1} de ${files.length}...');
@@ -557,11 +705,13 @@ class _PdfToolsScreenState extends ConsumerState<PdfToolsScreen> {
         if (raw == null) continue;
         final normalized = await ImagePipeline.normalizeWithSize(raw);
         if (normalized == null) continue;
-        inputs.add(PdfPageInput(
-          jpeg: normalized.jpeg,
-          imageWidth: normalized.width,
-          imageHeight: normalized.height,
-        ));
+        inputs.add(
+          PdfPageInput(
+            jpeg: normalized.jpeg,
+            imageWidth: normalized.width,
+            imageHeight: normalized.height,
+          ),
+        );
       }
       return PdfBuilder.build(
         pages: inputs,

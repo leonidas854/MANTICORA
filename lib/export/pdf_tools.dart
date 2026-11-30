@@ -99,8 +99,10 @@ class PdfTools {
   // ------------------------------------------------------------------ unir
 
   /// Une varios PDF en uno solo, respetando el tamano de cada pagina.
-  static Future<Uint8List> merge(List<Uint8List> documents,
-      {List<String?>? passwords}) async {
+  static Future<Uint8List> merge(
+    List<Uint8List> documents, {
+    List<String?>? passwords,
+  }) async {
     final few = Validators.minimumFiles(documents.length, 2, 'unir');
     if (few != null) throw few;
 
@@ -114,8 +116,9 @@ class PdfTools {
         try {
           src = _open(
             documents[i],
-            password:
-                (passwords != null && i < passwords.length) ? passwords[i] : null,
+            password: (passwords != null && i < passwords.length)
+                ? passwords[i]
+                : null,
           );
           total += src.pages.count;
           _checkPageBudget(total);
@@ -131,17 +134,32 @@ class PdfTools {
     }
   }
 
-  static void _copyPages(sf.PdfDocument src, sf.PdfDocument dest, {Set<int>? only}) {
+  static void _copyPages(
+    sf.PdfDocument src,
+    sf.PdfDocument dest, {
+    Set<int>? only,
+  }) {
     for (var i = 0; i < src.pages.count; i++) {
       if (only != null && !only.contains(i)) continue;
       try {
         final template = src.pages[i].createTemplate();
-        dest.pageSettings.size = Size(template.size.width, template.size.height);
+        dest.pageSettings.size = Size(
+          template.size.width,
+          template.size.height,
+        );
         dest.pageSettings.margins.all = 0;
-        dest.pages.add().graphics.drawPdfTemplate(template, Offset.zero, template.size);
+        dest.pages.add().graphics.drawPdfTemplate(
+          template,
+          Offset.zero,
+          template.size,
+        );
       } catch (e) {
-        // Una pagina rota no debe abortar la operacion entera.
-        Log.w(_tag, 'No se pudo copiar la pagina ${i + 1}', e);
+        throw AppFailure(
+          kind: FailureKind.pdf,
+          message:
+              'No se pudo copiar la página ${i + 1}. No se exportó un PDF incompleto.',
+          cause: e,
+        );
       }
     }
   }
@@ -163,10 +181,10 @@ class PdfTools {
     final dest = sf.PdfDocument();
     try {
       src = _open(bytes, password: password);
-      final valid = pageIndices.where((i) => i >= 0 && i < src!.pages.count).toSet();
-      if (valid.isEmpty) {
+      final valid = pageIndices.toSet();
+      if (valid.any((i) => i < 0 || i >= src!.pages.count)) {
         throw const AppFailure.validation(
-          'Ninguna de las paginas indicadas existe en el documento.',
+          'Alguna de las páginas indicadas no existe en el documento.',
         );
       }
       dest.pageSettings.margins.all = 0;
@@ -199,11 +217,11 @@ class PdfTools {
     final out = <Uint8List>[];
     for (var start = 0; start < total; start += pagesPerChunk) {
       final end = (start + pagesPerChunk).clamp(0, total);
-      out.add(await extractPages(
-        bytes,
-        [for (var i = start; i < end; i++) i],
-        password: password,
-      ));
+      out.add(
+        await extractPages(bytes, [
+          for (var i = start; i < end; i++) i,
+        ], password: password),
+      );
       await Future<void>.delayed(const Duration(milliseconds: 8));
     }
     Log.i(_tag, 'Documento dividido en ${out.length} ficheros');
@@ -217,7 +235,10 @@ class PdfTools {
     String? password,
   }) async {
     final total = pageCount(bytes, password: password);
-    final keep = [for (var i = 0; i < total; i++) if (!pageIndices.contains(i)) i];
+    final keep = [
+      for (var i = 0; i < total; i++)
+        if (!pageIndices.contains(i)) i,
+    ];
     if (keep.isEmpty) {
       throw const AppFailure.validation(
         'No puedes eliminar todas las paginas del documento.',
@@ -235,24 +256,35 @@ class PdfTools {
     if (newOrder.isEmpty) {
       throw const AppFailure.validation('El nuevo orden esta vacio.');
     }
+    _checkPageBudget(newOrder.length);
     sf.PdfDocument? src;
     final dest = sf.PdfDocument();
     try {
       src = _open(bytes, password: password);
       dest.pageSettings.margins.all = 0;
       for (final index in newOrder) {
-        if (index < 0 || index >= src.pages.count) continue;
+        if (index < 0 || index >= src.pages.count) {
+          throw AppFailure.validation('La página ${index + 1} no existe.');
+        }
         try {
           final template = src.pages[index].createTemplate();
-          dest.pageSettings.size = Size(template.size.width, template.size.height);
+          dest.pageSettings.size = Size(
+            template.size.width,
+            template.size.height,
+          );
           dest.pageSettings.margins.all = 0;
           dest.pages.add().graphics.drawPdfTemplate(
-                template,
-                Offset.zero,
-                template.size,
-              );
+            template,
+            Offset.zero,
+            template.size,
+          );
         } catch (e) {
-          Log.w(_tag, 'No se pudo reubicar la pagina ${index + 1}', e);
+          throw AppFailure(
+            kind: FailureKind.pdf,
+            message:
+                'No se pudo reubicar la página ${index + 1}. No se exportó un PDF incompleto.',
+            cause: e,
+          );
         }
       }
       return Uint8List.fromList(await dest.save());
@@ -309,7 +341,9 @@ class PdfTools {
       doc.security.algorithm = sf.PdfEncryptionAlgorithm.aesx256Bit;
       doc.security.userPassword = userPassword;
       doc.security.ownerPassword =
-          (ownerPassword == null || ownerPassword.isEmpty) ? userPassword : ownerPassword;
+          (ownerPassword == null || ownerPassword.isEmpty)
+          ? userPassword
+          : ownerPassword;
       Log.i(_tag, 'PDF protegido con AES-256');
       return Uint8List.fromList(await doc.save());
     } finally {
@@ -403,15 +437,32 @@ class PdfTools {
     final invalid = Validators.pdfBytes(bytes);
     if (invalid != null) throw invalid;
 
+    final count = pageCount(bytes);
+    final expected = pages?.length ?? count;
+    if (expected == 0 || (pages?.any((i) => i < 0 || i >= count) ?? false)) {
+      throw const AppFailure.validation(
+        'Selecciona páginas que existan en el PDF.',
+      );
+    }
+    _checkPageBudget(expected);
     final resolution = dpi ?? DeviceProfile.current.rasterDpi;
     final out = <RasterPage>[];
     var index = 0;
 
     try {
-      await for (final page in Printing.raster(bytes, dpi: resolution, pages: pages)) {
+      await for (final page in Printing.raster(
+        bytes,
+        dpi: resolution,
+        pages: pages,
+      )) {
         final rgba = page.pixels;
         final w = page.width, h = page.height;
-        if (w <= 0 || h <= 0 || rgba.isEmpty) continue;
+        if (w <= 0 || h <= 0 || rgba.length != w * h * 4) {
+          throw AppFailure(
+            kind: FailureKind.pdf,
+            message: 'La página ${index + 1} no se pudo renderizar.',
+          );
+        }
 
         final jpeg = await Isolate.run(() {
           final image = img.Image.fromBytes(
@@ -432,14 +483,14 @@ class PdfTools {
     } on AppFailure {
       rethrow;
     } catch (e, st) {
-      if (out.isEmpty) throw AppFailure.from(e, st, 'Convirtiendo el PDF a imagenes');
-      Log.w(_tag, 'Rasterizado incompleto tras ${out.length} paginas', e, st);
+      throw AppFailure.from(e, st, 'Convirtiendo el PDF a imágenes');
     }
 
-    if (out.isEmpty) {
-      throw const AppFailure(
+    if (out.length != expected) {
+      throw AppFailure(
         kind: FailureKind.pdf,
-        message: 'No se ha podido leer ninguna pagina del PDF.',
+        message:
+            'Se renderizaron ${out.length} de $expected páginas. No se exportó un archivo incompleto.',
         retryable: false,
       );
     }
@@ -473,11 +524,15 @@ class PdfTools {
           dest.pageSettings.size = Size(wPt, hPt);
           dest.pageSettings.margins.all = 0;
           dest.pages.add().graphics.drawImage(
-                sf.PdfBitmap(r.jpeg),
-                Rect.fromLTWH(0, 0, wPt, hPt),
-              );
+            sf.PdfBitmap(r.jpeg),
+            Rect.fromLTWH(0, 0, wPt, hPt),
+          );
         } catch (e) {
-          Log.w(_tag, 'No se pudo incluir una pagina comprimida', e);
+          throw AppFailure(
+            kind: FailureKind.pdf,
+            message: 'No se pudo incluir una página comprimida. No se exportó un PDF incompleto.',
+            cause: e,
+          );
         }
       }
       dest.compressionLevel = sf.PdfCompressionLevel.best;

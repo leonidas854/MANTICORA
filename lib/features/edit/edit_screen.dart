@@ -114,7 +114,7 @@ class _EditScreenState extends ConsumerState<EditScreen> {
     final result = await ErrorOrchestrator.attempt(
       'Generando la vista previa de la pagina ${index + 1}',
       () async {
-        final original = await shot.readOriginal();
+        final original = await shot.readWorking();
         return ImagePipeline.processPage(
           sourceJpeg: original,
           quad: shot.quad,
@@ -130,13 +130,15 @@ class _EditScreenState extends ConsumerState<EditScreen> {
     );
 
     if (!mounted) return;
-    result.fold(
-      (processed) => setState(() => shot.preview = processed.jpeg),
-      (failure) {
-        Log.w(_tag, 'Sin vista previa para la pagina ${index + 1}: ${failure.message}');
-        if (mounted) setState(() {});
-      },
-    );
+    result.fold((processed) => setState(() => shot.preview = processed.jpeg), (
+      failure,
+    ) {
+      Log.w(
+        _tag,
+        'Sin vista previa para la pagina ${index + 1}: ${failure.message}',
+      );
+      if (mounted) setState(() {});
+    });
   }
 
   // ------------------------------------------------------------- acciones
@@ -148,7 +150,7 @@ class _EditScreenState extends ConsumerState<EditScreen> {
 
     final bytes = await ErrorOrchestrator.guard(
       'Abriendo el recorte',
-      shot.readOriginal,
+      shot.readWorking,
       tag: _tag,
     );
     if (bytes == null || !mounted) return;
@@ -235,7 +237,10 @@ class _EditScreenState extends ConsumerState<EditScreen> {
   Future<void> _save() async {
     if (_busy || _shots.isEmpty) return;
 
-    final limit = Validators.pageLimit(_shots.length, _profile.maxPagesPerExport);
+    final limit = Validators.pageLimit(
+      _shots.length,
+      _profile.maxPagesPerExport,
+    );
     if (limit != null) {
       ErrorOrchestrator.notify(limit);
       return;
@@ -274,7 +279,7 @@ class _EditScreenState extends ConsumerState<EditScreen> {
             final page = await ErrorOrchestrator.guard(
               'Guardando la pagina ${i + 1}',
               () async {
-                final original = await shot.readOriginal();
+                final original = await shot.readWorking();
                 final processed = await ImagePipeline.processPage(
                   sourceJpeg: original,
                   quad: shot.quad,
@@ -284,7 +289,10 @@ class _EditScreenState extends ConsumerState<EditScreen> {
                 );
                 return repo.addPage(
                   documentId: docId,
-                  originalJpeg: original,
+                  originalJpeg: await shot.readOriginal(),
+                  workingJpeg: original,
+                  sourceWidth: shot.width,
+                  sourceHeight: shot.height,
                   keepOriginal: settings.keepOriginals,
                   processedJpeg: processed.jpeg,
                   thumbnailJpeg: processed.thumbnail,
@@ -312,10 +320,16 @@ class _EditScreenState extends ConsumerState<EditScreen> {
                 'OCR de la pagina ${i + 1}',
                 () async {
                   final file = await repo.pageFile(page);
-                  final ocr = await OcrService.instance.recognizeFile(file.path);
+                  final ocr = await OcrService.instance.recognizeFile(
+                    file.path,
+                  );
                   if (!ocr.isEmpty) {
-                    await repo.setOcrText(page.id, docId, ocr.text,
-                        boxesJson: ocr.boxesJson);
+                    await repo.setOcrText(
+                      page.id,
+                      docId,
+                      ocr.text,
+                      boxesJson: ocr.boxesJson,
+                    );
                   }
                 },
                 tag: _tag,
@@ -336,10 +350,12 @@ class _EditScreenState extends ConsumerState<EditScreen> {
       if (outcome == null || !mounted) return;
 
       if (outcome.saved == 0) {
-        ErrorOrchestrator.notify(const AppFailure(
-          kind: FailureKind.document,
-          message: 'No se ha podido guardar ninguna pagina. Revisa el espacio libre.',
-        ));
+        ErrorOrchestrator.notify(
+          const AppFailure(
+            kind: FailureKind.document,
+            message: 'No se ha podido guardar ninguna pagina. Revisa el espacio libre.',
+          ),
+        );
         return;
       }
 
@@ -403,8 +419,10 @@ class _EditScreenState extends ConsumerState<EditScreen> {
             ),
             TextButton(
               onPressed: _busy ? null : _save,
-              child: const Text('Guardar',
-                  style: TextStyle(fontWeight: FontWeight.w700)),
+              child: const Text(
+                'Guardar',
+                style: TextStyle(fontWeight: FontWeight.w700),
+              ),
             ),
           ],
         ),
@@ -456,45 +474,53 @@ class _EditScreenState extends ConsumerState<EditScreen> {
   }
 
   Widget _filterStrip(ColorScheme scheme) => Container(
-        color: Colors.black,
-        height: 58,
-        child: ListView.separated(
-          scrollDirection: Axis.horizontal,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
-          itemCount: ScanFilter.values.length,
-          separatorBuilder: (_, _) => const SizedBox(width: 8),
-          itemBuilder: (context, i) {
-            final f = ScanFilter.values[i];
-            final selected = _current.filter == f;
-            return GestureDetector(
-              onLongPress: () => _setFilter(f, applyToAll: true),
-              child: ChoiceChip(
-                label: Text(f.label),
-                selected: selected,
-                onSelected: _busy ? null : (_) => _setFilter(f),
-                backgroundColor: const Color(0xFF1E222B),
-                selectedColor: scheme.primary,
-                labelStyle: TextStyle(
-                  color: selected ? scheme.onPrimary : Colors.white70,
-                  fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
-                ),
-              ),
-            );
-          },
-        ),
-      );
+    color: Colors.black,
+    height: 58,
+    child: ListView.separated(
+      scrollDirection: Axis.horizontal,
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      itemCount: ScanFilter.values.length,
+      separatorBuilder: (_, _) => const SizedBox(width: 8),
+      itemBuilder: (context, i) {
+        final f = ScanFilter.values[i];
+        final selected = _current.filter == f;
+        return GestureDetector(
+          onLongPress: () => _setFilter(f, applyToAll: true),
+          child: ChoiceChip(
+            label: Text(f.label),
+            selected: selected,
+            onSelected: _busy ? null : (_) => _setFilter(f),
+            backgroundColor: const Color(0xFF1E222B),
+            selectedColor: scheme.primary,
+            labelStyle: TextStyle(
+              color: selected ? scheme.onPrimary : Colors.white70,
+              fontWeight: selected ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        );
+      },
+    ),
+  );
 
   Widget _adjustmentPanel() {
     final adj = _current.adjustments;
-    Widget slider(String label, double value, ValueChanged<double> onChanged) => Row(
+    Widget slider(String label, double value, ValueChanged<double> onChanged) =>
+        Row(
           children: [
             SizedBox(
               width: 76,
-              child: Text(label,
-                  style: const TextStyle(color: Colors.white70, fontSize: 12)),
+              child: Text(
+                label,
+                style: const TextStyle(color: Colors.white70, fontSize: 12),
+              ),
             ),
             Expanded(
-              child: Slider(value: value, min: -1, max: 1, onChanged: onChanged),
+              child: Slider(
+                value: value,
+                min: -1,
+                max: 1,
+                onChanged: onChanged,
+              ),
             ),
           ],
         );
@@ -505,52 +531,69 @@ class _EditScreenState extends ConsumerState<EditScreen> {
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          slider('Brillo', adj.brightness,
-              (v) => _updateAdjustments(adj.copyWith(brightness: v))),
-          slider('Contraste', adj.contrast,
-              (v) => _updateAdjustments(adj.copyWith(contrast: v))),
-          slider('Color', adj.saturation,
-              (v) => _updateAdjustments(adj.copyWith(saturation: v))),
+          slider(
+            'Brillo',
+            adj.brightness,
+            (v) => _updateAdjustments(adj.copyWith(brightness: v)),
+          ),
+          slider(
+            'Contraste',
+            adj.contrast,
+            (v) => _updateAdjustments(adj.copyWith(contrast: v)),
+          ),
+          slider(
+            'Color',
+            adj.saturation,
+            (v) => _updateAdjustments(adj.copyWith(saturation: v)),
+          ),
         ],
       ),
     );
   }
 
   Widget _toolbar() => Container(
-        color: Colors.black,
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: SafeArea(
-          top: false,
-          child: Row(
-            mainAxisAlignment: MainAxisAlignment.spaceEvenly,
-            children: [
-              _tool(Icons.crop, 'Recortar', _openCrop),
-              _tool(Icons.rotate_left, 'Girar', () => _rotate(3)),
-              _tool(Icons.tune, 'Ajustes',
-                  () => setState(() => _showAdjustments = !_showAdjustments)),
-              _tool(Icons.done_all, 'A todas',
-                  () => _setFilter(_current.filter, applyToAll: true)),
-            ],
+    color: Colors.black,
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: SafeArea(
+      top: false,
+      child: Row(
+        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+        children: [
+          _tool(Icons.crop, 'Recortar', _openCrop),
+          _tool(Icons.rotate_left, 'Girar', () => _rotate(3)),
+          _tool(
+            Icons.tune,
+            'Ajustes',
+            () => setState(() => _showAdjustments = !_showAdjustments),
           ),
-        ),
-      );
+          _tool(
+            Icons.done_all,
+            'A todas',
+            () => _setFilter(_current.filter, applyToAll: true),
+          ),
+        ],
+      ),
+    ),
+  );
 
   Widget _tool(IconData icon, String label, VoidCallback onTap) => InkWell(
-        onTap: _busy ? null : onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: Colors.white, size: 22),
-              const SizedBox(height: 3),
-              Text(label,
-                  style: const TextStyle(color: Colors.white70, fontSize: 11)),
-            ],
+    onTap: _busy ? null : onTap,
+    borderRadius: BorderRadius.circular(12),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Colors.white, size: 22),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 11),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 }
 
 class _SaveOutcome {

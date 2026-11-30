@@ -1,0 +1,81 @@
+name: Manticora quality
+
+on:
+  pull_request:
+  push:
+    branches: [main, master]
+  workflow_dispatch:
+    inputs:
+      build_windows:
+        description: Build the Windows application bundle (not an installer)
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+concurrency:
+  group: quality-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  FLUTTER_VERSION: '3.47.2'
+
+jobs:
+  tests:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - name: Install local OCR and media engines
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y tesseract-ocr tesseract-ocr-spa tesseract-ocr-eng ffmpeg espeak-ng libsqlite3-0
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter analyze --no-pub
+      - name: Test development launcher
+        run: python3 -m unittest discover -s test -p 'setup_workflow_test.py' -v
+      # External photo fixtures are not versioned. Skips remain visible;
+      # this job does not certify camera quality or the complete photo corpus.
+      - name: Test app and report unavailable fixtures
+        shell: bash
+        run: |
+          set -o pipefail
+          flutter test --no-pub --reporter expanded 2>&1 | tee test-results.txt
+      - uses: actions/upload-artifact@v7.0.2
+        if: always()
+        with:
+          name: test-results
+          path: test-results.txt
+          if-no-files-found: ignore
+          retention-days: 7
+
+  windows:
+    if: github.event_name == 'workflow_dispatch' && inputs.build_windows
+    needs: tests
+    runs-on: windows-2022
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+      - run: flutter pub get --enforce-lockfile
+      - run: flutter build windows --release --no-pub
+      - uses: actions/upload-artifact@v7.0.2
+        with:
+          name: manticora-windows-x64-development
+          path: build/windows/x64/runner/Release/
+          if-no-files-found: error
+          retention-days: 7

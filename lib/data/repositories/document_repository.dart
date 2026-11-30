@@ -2,6 +2,8 @@ import 'dart:async';
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:crypto/crypto.dart';
+
 import 'package:sqflite/sqflite.dart';
 import 'package:uuid/uuid.dart';
 
@@ -88,11 +90,13 @@ class DocumentRepository {
         ''', args);
 
         return rows
-            .map((r) => ErrorOrchestrator.guardSync(
-                  'Leyendo un documento',
-                  () => ScanDocument.fromMap(r),
-                  tag: _tag,
-                ))
+            .map(
+              (r) => ErrorOrchestrator.guardSync(
+                'Leyendo un documento',
+                () => ScanDocument.fromMap(r),
+                tag: _tag,
+              ),
+            )
             .whereType<ScanDocument>()
             .toList();
       },
@@ -126,12 +130,15 @@ class DocumentRepository {
       }
     }
     final like = '%${query.replaceAll(RegExp(r'[%_]'), '')}%';
-    final rows = await db.rawQuery('''
+    final rows = await db.rawQuery(
+      '''
       SELECT DISTINCT d.id FROM documents d
       LEFT JOIN pages p ON p.document_id = d.id
       WHERE d.title LIKE ? OR d.tags LIKE ? OR p.ocr_text LIKE ?
       LIMIT 400
-    ''', [like, like, like]);
+    ''',
+      [like, like, like],
+    );
     return rows.map((r) => r['id'] as String).toList();
   }
 
@@ -141,21 +148,30 @@ class DocumentRepository {
       'Abriendo el documento',
       () async {
         final db = await _db;
-        final docs = await db.rawQuery('''
+        final docs = await db.rawQuery(
+          '''
           SELECT d.*,
                  (SELECT COUNT(*) FROM pages p WHERE p.document_id = d.id) AS page_count
-          FROM documents d WHERE d.id = ?''', [id]);
+          FROM documents d WHERE d.id = ?''',
+          [id],
+        );
         if (docs.isEmpty) return null;
-        final pages = await db.query('pages',
-            where: 'document_id = ?', whereArgs: [id], orderBy: 'position ASC');
+        final pages = await db.query(
+          'pages',
+          where: 'document_id = ?',
+          whereArgs: [id],
+          orderBy: 'position ASC',
+        );
         return DocumentWithPages(
           ScanDocument.fromMap(docs.first),
           pages
-              .map((r) => ErrorOrchestrator.guardSync(
-                    'Leyendo una pagina',
-                    () => ScanPage.fromMap(r),
-                    tag: _tag,
-                  ))
+              .map(
+                (r) => ErrorOrchestrator.guardSync(
+                  'Leyendo una pagina',
+                  () => ScanPage.fromMap(r),
+                  tag: _tag,
+                ),
+              )
               .whereType<ScanPage>()
               .toList(),
         );
@@ -168,8 +184,9 @@ class DocumentRepository {
 
   Future<ScanDocument> createDocument({String? title, String? folderId}) async {
     final now = DateTime.now();
-    final resolved =
-        (title == null || title.trim().isEmpty) ? _defaultTitle(now) : title.trim();
+    final resolved = (title == null || title.trim().isEmpty)
+        ? _defaultTitle(now)
+        : title.trim();
 
     final invalid = Validators.title(resolved);
     if (invalid != null) throw invalid;
@@ -205,7 +222,10 @@ class DocumentRepository {
       final db = await _db;
       await db.update(
         'documents',
-        {'title': title.trim(), 'updated_at': DateTime.now().millisecondsSinceEpoch},
+        {
+          'title': title.trim(),
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
         where: 'id = ?',
         whereArgs: [id],
       );
@@ -221,7 +241,10 @@ class DocumentRepository {
       final db = await _db;
       await db.update(
         'documents',
-        {'folder_id': folderId, 'updated_at': DateTime.now().millisecondsSinceEpoch},
+        {
+          'folder_id': folderId,
+          'updated_at': DateTime.now().millisecondsSinceEpoch,
+        },
         where: 'id = ?',
         whereArgs: [docId],
       );
@@ -234,8 +257,12 @@ class DocumentRepository {
   Future<void> setFavorite(String docId, bool value) async {
     try {
       final db = await _db;
-      await db.update('documents', {'favorite': value ? 1 : 0},
-          where: 'id = ?', whereArgs: [docId]);
+      await db.update(
+        'documents',
+        {'favorite': value ? 1 : 0},
+        where: 'id = ?',
+        whereArgs: [docId],
+      );
       _notify();
     } catch (e, st) {
       throw AppFailure.from(e, st, 'Marcando como favorito');
@@ -250,8 +277,12 @@ class DocumentRepository {
           .take(20)
           .toList();
       final db = await _db;
-      await db.update('documents', {'tags': clean.join(',')},
-          where: 'id = ?', whereArgs: [docId]);
+      await db.update(
+        'documents',
+        {'tags': clean.join(',')},
+        where: 'id = ?',
+        whereArgs: [docId],
+      );
       await _reindexDocument(docId);
       _notify();
     } catch (e, st) {
@@ -262,9 +293,12 @@ class DocumentRepository {
   Future<void> moveToTrash(String docId) async {
     try {
       final db = await _db;
-      await db.update('documents',
-          {'deleted_at': DateTime.now().millisecondsSinceEpoch},
-          where: 'id = ?', whereArgs: [docId]);
+      await db.update(
+        'documents',
+        {'deleted_at': DateTime.now().millisecondsSinceEpoch},
+        where: 'id = ?',
+        whereArgs: [docId],
+      );
       await AppDatabase.instance.removeFromIndex(docId);
       _notify();
     } catch (e, st) {
@@ -275,8 +309,12 @@ class DocumentRepository {
   Future<void> restore(String docId) async {
     try {
       final db = await _db;
-      await db.update('documents', {'deleted_at': null},
-          where: 'id = ?', whereArgs: [docId]);
+      await db.update(
+        'documents',
+        {'deleted_at': null},
+        where: 'id = ?',
+        whereArgs: [docId],
+      );
       await _reindexDocument(docId);
       _notify();
     } catch (e, st) {
@@ -331,6 +369,9 @@ class DocumentRepository {
   Future<ScanPage> addPage({
     required String documentId,
     required Uint8List originalJpeg,
+    Uint8List? workingJpeg,
+    int sourceWidth = 0,
+    int sourceHeight = 0,
     required Uint8List processedJpeg,
     required Uint8List thumbnailJpeg,
     Quad? quad,
@@ -350,6 +391,9 @@ class DocumentRepository {
 
     final pageId = _uuid.v4();
     final origRel = _files.relativeForPage(documentId, pageId, 'orig');
+    final workingRel = keepOriginal && workingJpeg != null
+        ? _files.relativeForPage(documentId, pageId, 'working')
+        : null;
     final procRel = _files.relativeForPage(documentId, pageId, 'page');
     final thumbRel = _files.relativeForPage(documentId, pageId, 'thumb');
     final written = <String>[];
@@ -364,15 +408,23 @@ class DocumentRepository {
     try {
       await _files.write(origRel, baseJpeg);
       written.add(origRel);
+      if (workingRel != null) {
+        await _files.write(workingRel, workingJpeg!);
+        written.add(workingRel);
+      }
       await _files.write(procRel, processedJpeg);
       written.add(procRel);
       await _files.write(thumbRel, thumbnailJpeg);
       written.add(thumbRel);
 
       final db = await _db;
-      final next = Sqflite.firstIntValue(await db.rawQuery(
+      final next =
+          Sqflite.firstIntValue(
+            await db.rawQuery(
               'SELECT COALESCE(MAX(position), -1) + 1 FROM pages WHERE document_id = ?',
-              [documentId])) ??
+              [documentId],
+            ),
+          ) ??
           0;
 
       final page = ScanPage(
@@ -380,6 +432,12 @@ class DocumentRepository {
         documentId: documentId,
         position: next,
         originalFile: origRel,
+        workingFile: workingRel,
+        originalSha256: baseIsProcessed
+            ? null
+            : sha256.convert(originalJpeg).toString(),
+        sourceWidth: baseIsProcessed ? width : sourceWidth,
+        sourceHeight: baseIsProcessed ? height : sourceHeight,
         processedFile: procRel,
         thumbFile: thumbRel,
         quad: baseIsProcessed ? null : quad,
@@ -439,7 +497,12 @@ class DocumentRepository {
         clearOcr: !keepOcr,
       );
       final db = await _db;
-      await db.update('pages', updated.toMap(), where: 'id = ?', whereArgs: [page.id]);
+      await db.update(
+        'pages',
+        updated.toMap(),
+        where: 'id = ?',
+        whereArgs: [page.id],
+      );
       await _touch(page.documentId);
       if (!keepOcr && page.hasOcr) await _reindexDocument(page.documentId);
       _notify();
@@ -458,8 +521,12 @@ class DocumentRepository {
   /// Fichero de la miniatura de una pagina.
   Future<File> thumbFile(ScanPage page) => _files.fileFor(page.thumbFile);
 
-  Future<void> setOcrText(String pageId, String documentId, String text,
-      {String? boxesJson}) async {
+  Future<void> setOcrText(
+    String pageId,
+    String documentId,
+    String text, {
+    String? boxesJson,
+  }) async {
     try {
       final db = await _db;
       await db.update(
@@ -485,7 +552,12 @@ class DocumentRepository {
     } catch (e, st) {
       throw AppFailure.from(e, st, 'Eliminando la pagina');
     } finally {
-      for (final rel in [page.originalFile, page.processedFile, page.thumbFile]) {
+      for (final rel in [
+        page.originalFile,
+        ?page.workingFile,
+        page.processedFile,
+        page.thumbFile,
+      ]) {
         await _files.deleteRelative(rel);
       }
       _notify();
@@ -498,8 +570,12 @@ class DocumentRepository {
       final db = await _db;
       await db.transaction((txn) async {
         for (var i = 0; i < orderedIds.length; i++) {
-          await txn.update('pages', {'position': i},
-              where: 'id = ?', whereArgs: [orderedIds[i]]);
+          await txn.update(
+            'pages',
+            {'position': i},
+            where: 'id = ?',
+            whereArgs: [orderedIds[i]],
+          );
         }
       });
       await _touch(documentId);
@@ -511,15 +587,21 @@ class DocumentRepository {
 
   Future<void> _renumber(String documentId) async {
     final db = await _db;
-    final rows = await db.query('pages',
-        columns: ['id'],
-        where: 'document_id = ?',
-        whereArgs: [documentId],
-        orderBy: 'position ASC');
+    final rows = await db.query(
+      'pages',
+      columns: ['id'],
+      where: 'document_id = ?',
+      whereArgs: [documentId],
+      orderBy: 'position ASC',
+    );
     await db.transaction((txn) async {
       for (var i = 0; i < rows.length; i++) {
-        await txn.update('pages', {'position': i},
-            where: 'id = ?', whereArgs: [rows[i]['id']]);
+        await txn.update(
+          'pages',
+          {'position': i},
+          where: 'id = ?',
+          whereArgs: [rows[i]['id']],
+        );
       }
     });
   }
@@ -528,8 +610,11 @@ class DocumentRepository {
     try {
       final db = await _db;
       await db.update(
-          'documents', {'updated_at': DateTime.now().millisecondsSinceEpoch},
-          where: 'id = ?', whereArgs: [documentId]);
+        'documents',
+        {'updated_at': DateTime.now().millisecondsSinceEpoch},
+        where: 'id = ?',
+        whereArgs: [documentId],
+      );
     } catch (e) {
       Log.w(_tag, 'No se pudo actualizar la fecha de $documentId', e);
     }
@@ -547,7 +632,10 @@ class DocumentRepository {
 
   // --------------------------------------------------------------- carpetas
 
-  Future<List<Folder>> listFolders({String? parentId, bool rootOnly = true}) async {
+  Future<List<Folder>> listFolders({
+    String? parentId,
+    bool rootOnly = true,
+  }) async {
     final result = await ErrorOrchestrator.attempt<List<Folder>>(
       'Listando carpetas',
       () async {
@@ -573,10 +661,12 @@ class DocumentRepository {
       'Contando documentos de la carpeta',
       () async {
         final db = await _db;
-        return Sqflite.firstIntValue(await db.rawQuery(
-              'SELECT COUNT(*) FROM documents WHERE folder_id = ? AND deleted_at IS NULL',
-              [folderId],
-            )) ??
+        return Sqflite.firstIntValue(
+              await db.rawQuery(
+                'SELECT COUNT(*) FROM documents WHERE folder_id = ? AND deleted_at IS NULL',
+                [folderId],
+              ),
+            ) ??
             0;
       },
       tag: _tag,
@@ -609,8 +699,12 @@ class DocumentRepository {
     if (invalid != null) throw invalid;
     try {
       final db = await _db;
-      await db.update('folders', {'name': name.trim()},
-          where: 'id = ?', whereArgs: [id]);
+      await db.update(
+        'folders',
+        {'name': name.trim()},
+        where: 'id = ?',
+        whereArgs: [id],
+      );
       _notify();
     } catch (e, st) {
       throw AppFailure.from(e, st, 'Renombrando la carpeta');
@@ -622,10 +716,18 @@ class DocumentRepository {
     try {
       final db = await _db;
       await db.transaction((txn) async {
-        await txn.update('documents', {'folder_id': null},
-            where: 'folder_id = ?', whereArgs: [id]);
-        await txn.update('folders', {'parent_id': null},
-            where: 'parent_id = ?', whereArgs: [id]);
+        await txn.update(
+          'documents',
+          {'folder_id': null},
+          where: 'folder_id = ?',
+          whereArgs: [id],
+        );
+        await txn.update(
+          'folders',
+          {'parent_id': null},
+          where: 'parent_id = ?',
+          whereArgs: [id],
+        );
         await txn.delete('folders', where: 'id = ?', whereArgs: [id]);
       });
       _notify();
@@ -644,8 +746,10 @@ class DocumentRepository {
       'Revisando la integridad',
       () async {
         final db = await _db;
-        final rows = await db.query('pages',
-            columns: ['id', 'document_id', 'processed_file']);
+        final rows = await db.query(
+          'pages',
+          columns: ['id', 'document_id', 'processed_file'],
+        );
         for (final row in rows) {
           final rel = row['processed_file'] as String?;
           if (rel == null || rel.isEmpty) continue;
@@ -657,9 +761,10 @@ class DocumentRepository {
           }
         }
 
-        final docIds = (await db.query('documents', columns: ['id']))
-            .map((r) => r['id'] as String)
-            .toSet();
+        final docIds = (await db.query(
+          'documents',
+          columns: ['id'],
+        )).map((r) => r['id'] as String).toSet();
         problems += await _files.removeOrphanDirectories(docIds);
 
         if (problems > 0) _notify();

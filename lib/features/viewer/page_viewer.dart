@@ -58,7 +58,9 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
               foregroundColor: Colors.white,
               title: async.maybeWhen(
                 data: (doc) => Text(
-                  doc == null ? '' : 'Pagina ${_index + 1} de ${doc.pages.length}',
+                  doc == null
+                      ? ''
+                      : 'Pagina ${_index + 1} de ${doc.pages.length}',
                 ),
                 orElse: () => const Text(''),
               ),
@@ -72,7 +74,10 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
         data: (doc) {
           if (doc == null || doc.pages.isEmpty) {
             return const Center(
-              child: Text('Sin paginas', style: TextStyle(color: Colors.white70)),
+              child: Text(
+                'Sin paginas',
+                style: TextStyle(color: Colors.white70),
+              ),
             );
           }
           if (_index >= doc.pages.length) _index = doc.pages.length - 1;
@@ -91,12 +96,17 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
                       final f = snap.data;
                       if (f == null || !f.existsSync()) {
                         return const Center(
-                          child: Icon(Icons.broken_image_outlined, color: Colors.white24),
+                          child: Icon(
+                            Icons.broken_image_outlined,
+                            color: Colors.white24,
+                          ),
                         );
                       }
                       return InteractiveViewer(
                         maxScale: 5,
-                        child: Center(child: Image.file(f, fit: BoxFit.contain)),
+                        child: Center(
+                          child: Image.file(f, fit: BoxFit.contain),
+                        ),
                       );
                     },
                   ),
@@ -115,41 +125,44 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
   }
 
   Widget _toolbar(DocumentWithPages doc, ScanPage page) => Container(
-        color: Colors.black87,
-        padding: const EdgeInsets.symmetric(vertical: 6),
-        child: SafeArea(
-          top: false,
-          child: SingleChildScrollView(
-            scrollDirection: Axis.horizontal,
-            child: Row(
-              children: [
-                _tool(Icons.crop, 'Recortar', () => _recrop(page)),
-                _tool(Icons.rotate_right, 'Girar', () => _rotate(page)),
-                _tool(Icons.filter_b_and_w, 'Filtro', () => _changeFilter(page)),
-                _tool(Icons.text_fields, 'OCR', () => _ocr(doc, page)),
-                _tool(Icons.share_outlined, 'Compartir', () => _share(page)),
-                _tool(Icons.delete_outline, 'Eliminar', () => _delete(page)),
-              ],
-            ),
-          ),
+    color: Colors.black87,
+    padding: const EdgeInsets.symmetric(vertical: 6),
+    child: SafeArea(
+      top: false,
+      child: SingleChildScrollView(
+        scrollDirection: Axis.horizontal,
+        child: Row(
+          children: [
+            _tool(Icons.crop, 'Recortar', () => _recrop(page)),
+            _tool(Icons.rotate_right, 'Girar', () => _rotate(page)),
+            _tool(Icons.filter_b_and_w, 'Filtro', () => _changeFilter(page)),
+            _tool(Icons.text_fields, 'OCR', () => _ocr(doc, page)),
+            _tool(Icons.share_outlined, 'Compartir', () => _share(page)),
+            _tool(Icons.delete_outline, 'Eliminar', () => _delete(page)),
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   Widget _tool(IconData icon, String label, VoidCallback onTap) => InkWell(
-        onTap: onTap,
-        borderRadius: BorderRadius.circular(12),
-        child: Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Icon(icon, color: Colors.white, size: 22),
-              const SizedBox(height: 3),
-              Text(label, style: const TextStyle(color: Colors.white70, fontSize: 11)),
-            ],
+    onTap: onTap,
+    borderRadius: BorderRadius.circular(12),
+    child: Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 18, vertical: 8),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Icon(icon, color: Colors.white, size: 22),
+          const SizedBox(height: 3),
+          Text(
+            label,
+            style: const TextStyle(color: Colors.white70, fontSize: 11),
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
   // ------------------------------------------------------------- acciones
 
@@ -161,7 +174,7 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
     dynamic quad,
   }) async {
     final repo = ref.read(repositoryProvider);
-    final original = await repo.absoluteFile(page.originalFile);
+    final original = await repo.absoluteFile(page.editingFile);
     if (!await original.exists()) {
       if (mounted) {
         showMessage(context, 'No se conserva la imagen original', error: true);
@@ -169,7 +182,9 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
       return;
     }
     if (!mounted) return;
-    await runWithProgress<void>(context, 'Aplicando cambios...', (setMessage) async {
+    await runWithProgress<void>(context, 'Aplicando cambios...', (
+      setMessage,
+    ) async {
       final result = await ImagePipeline.processPage(
         sourceJpeg: await original.readAsBytes(),
         quad: quad ?? page.quad,
@@ -199,8 +214,12 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
             final file = await repo.pageFile(updated);
             final ocr = await OcrService.instance.recognizeFile(file.path);
             if (!ocr.isEmpty) {
-              await repo.setOcrText(updated.id, updated.documentId, ocr.text,
-                  boxesJson: ocr.boxesJson);
+              await repo.setOcrText(
+                updated.id,
+                updated.documentId,
+                ocr.text,
+                boxesJson: ocr.boxesJson,
+              );
             }
           },
           tag: 'Pagina',
@@ -212,7 +231,7 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
 
   Future<void> _recrop(ScanPage page) async {
     final repo = ref.read(repositoryProvider);
-    final original = await repo.absoluteFile(page.originalFile);
+    final original = await repo.absoluteFile(page.editingFile);
     if (!await original.exists() || !mounted) return;
     final bytes = await original.readAsBytes();
     final decoded = await decodeImageFromList(bytes);
@@ -249,7 +268,9 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
             for (final f in ScanFilter.values)
               ListTile(
                 leading: Icon(
-                  page.filter == f ? Icons.radio_button_checked : Icons.radio_button_off,
+                  page.filter == f
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
                 ),
                 title: Text(f.label),
                 onTap: () => Navigator.pop(ctx, f),
@@ -264,11 +285,17 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
 
   Future<void> _ocr(DocumentWithPages doc, ScanPage page) async {
     final repo = ref.read(repositoryProvider);
-    final result = await runWithProgress(context, 'Reconociendo texto...', (_) async {
+    final result = await runWithProgress(context, 'Reconociendo texto...', (
+      _,
+    ) async {
       final file = await repo.pageFile(page);
       final ocr = await OcrService.instance.recognizeFile(file.path);
-      await repo.setOcrText(page.id, doc.document.id, ocr.text,
-          boxesJson: ocr.boxesJson);
+      await repo.setOcrText(
+        page.id,
+        doc.document.id,
+        ocr.text,
+        boxesJson: ocr.boxesJson,
+      );
       return ocr;
     });
     if (result == null || !mounted) return;
@@ -313,7 +340,9 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
       () async {
         final file = await ref.read(repositoryProvider).pageFile(page);
         if (!await file.exists()) {
-          throw const AppFailure.notFound('La imagen de esta pagina ya no esta.');
+          throw const AppFailure.notFound(
+            'La imagen de esta pagina ya no esta.',
+          );
         }
         return file;
       },
@@ -324,11 +353,13 @@ class _PageViewerScreenState extends ConsumerState<PageViewerScreen> {
   }
 
   Future<void> _delete(ScanPage page) async {
-    if (!await confirm(context,
-        title: 'Eliminar pagina',
-        message: 'Esta accion no se puede deshacer.',
-        confirmLabel: 'Eliminar',
-        destructive: true)) {
+    if (!await confirm(
+      context,
+      title: 'Eliminar pagina',
+      message: 'Esta accion no se puede deshacer.',
+      confirmLabel: 'Eliminar',
+      destructive: true,
+    )) {
       return;
     }
     await ErrorOrchestrator.guard(

@@ -1,0 +1,20 @@
+{
+  "flutter": {
+    "version": "3.47.2",
+    "file": "flutter-windows.zip",
+    "url": "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_3.47.2-stable.zip",
+    "sha256": "37934f2128a55d77a38baba12fd611157ed23a47bf7d2b7d17e9e84da118409d"
+  },
+  "git": {
+    "version": "2.56.1.windows.2",
+    "file": "mingit.zip",
+    "url": "https://github.com/git-for-windows/git/releases/download/v2.56.1.windows.2/MinGit-2.56.1.2-64-bit.zip",
+    "sha256": "e9a9cad9be796c049d2bf709aadb728d85615011675b8e0c67548bda66f30d28"
+  },
+  "visualStudio": {
+    "channel": "2022",
+    "file": "vs-buildtools.exe",
+    "url": "https://aka.ms/vs/17/release/vs_buildtools.exe",
+    "sha256": "8aaf70d164808d313ee6226af5d1e3b2db43c60be551bfeb2b70ce139d792c37"
+  }
+}

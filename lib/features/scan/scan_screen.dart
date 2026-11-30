@@ -28,8 +28,7 @@ Quad initialDocumentQuad(
   Quad? detected, {
   required double width,
   required double height,
-}) =>
-    detected ?? Quad.full(width, height);
+}) => detected ?? Quad.full(width, height);
 
 /// Decide cuando el disparo automatico puede capturar.
 ///
@@ -77,7 +76,8 @@ class AutoCaptureGate {
       return false;
     }
 
-    final steady = _lastSeen != null && _within(_lastSeen!, quad, stabilityTolerance);
+    final steady =
+        _lastSeen != null && _within(_lastSeen!, quad, stabilityTolerance);
     _stableFrames = steady ? _stableFrames + 1 : 1;
     _lastSeen = quad;
 
@@ -131,6 +131,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   final DeviceProfile _profile = DeviceProfile.current;
 
   CameraController? _controller;
+  Future<void> _cameraOperations = Future.value();
+  int _cameraGeneration = 0;
+  bool _cameraActive = true;
+  bool _closing = false;
   bool _initializing = true;
   AppFailure? _cameraFailure;
 
@@ -154,6 +158,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    _closing = true;
+    _cameraActive = false;
     WidgetsBinding.instance.removeObserver(this);
     unawaited(_teardownCamera());
     unawaited(DetectorWorker.instance.stop());
@@ -164,19 +170,28 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
-    final c = _controller;
-    if (c == null || !c.value.isInitialized) return;
-    if (state == AppLifecycleState.inactive || state == AppLifecycleState.paused) {
-      unawaited(_teardownCamera());
-    } else if (state == AppLifecycleState.resumed) {
+    _cameraActive = state == AppLifecycleState.resumed;
+    if (_cameraActive) {
       unawaited(_setupCamera());
+    } else {
+      unawaited(_teardownCamera());
     }
   }
 
   // -------------------------------------------------------------- la camara
 
-  Future<void> _setupCamera() async {
-    if (!mounted) return;
+  Future<void> _setupCamera() {
+    final generation = _cameraGeneration;
+    return _cameraOperations = _cameraOperations.then(
+      (_) => _openCamera(generation),
+    );
+  }
+
+  bool _canOpen(int generation) =>
+      mounted && !_closing && _cameraActive && generation == _cameraGeneration;
+
+  Future<void> _openCamera(int generation) async {
+    if (!_canOpen(generation) || _controller != null) return;
     setState(() {
       _initializing = true;
       _cameraFailure = null;
@@ -203,7 +218,13 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           enableAudio: false,
           imageFormatGroup: ImageFormatGroup.yuv420,
         );
-        await controller.initialize().timeout(const Duration(seconds: 12));
+        try {
+          await controller.initialize().timeout(const Duration(seconds: 12));
+        } catch (_) {
+          // El controlador también posee recursos cuando initialize falla.
+          await controller.dispose();
+          rethrow;
+        }
         return controller;
       },
       tag: _tag,
@@ -212,7 +233,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
     await result.fold(
       (controller) async {
-        if (!mounted) {
+        if (!_canOpen(generation)) {
           await controller.dispose();
           return;
         }
@@ -232,7 +253,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         Log.i(_tag, 'Camara lista (${_profile.cameraQuality.name})');
       },
       (failure) async {
-        if (!mounted) return;
+        if (!_canOpen(generation)) return;
         setState(() {
           _initializing = false;
           // Sin plugin de camara (escritorio) el mensaje generico despista:
@@ -240,7 +261,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
           _cameraFailure = failure.kind == FailureKind.unsupported
               ? const AppFailure(
                   kind: FailureKind.unsupported,
-                  message: 'Esta plataforma no tiene camara disponible. '
+                  message:
+                      'Esta plataforma no tiene camara disponible. '
                       'Puedes importar imagenes desde la galeria.',
                   retryable: false,
                 )
@@ -251,33 +273,45 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
   }
 
   ResolutionPreset _presetFor(CameraQuality quality) => switch (quality) {
-        CameraQuality.medium => ResolutionPreset.medium,
-        CameraQuality.high => ResolutionPreset.high,
-        CameraQuality.veryHigh => ResolutionPreset.veryHigh,
-      };
+    CameraQuality.medium => ResolutionPreset.medium,
+    CameraQuality.high => ResolutionPreset.high,
+    CameraQuality.veryHigh => ResolutionPreset.veryHigh,
+  };
 
   Future<void> _startStream() async {
     final c = _controller;
-    if (c == null || !c.value.isInitialized || c.value.isStreamingImages) return;
+    if (c == null || !c.value.isInitialized || c.value.isStreamingImages) {
+      return;
+    }
     await ErrorOrchestrator.guard(
       'Iniciando la vista previa',
       () => c.startImageStream(_onFrame),
       tag: _tag,
       notifyUser: false,
-      onFailure: (_) => Log.w(_tag, 'Sin deteccion en vivo: el flujo no arranco'),
+      onFailure: (_) =>
+          Log.w(_tag, 'Sin deteccion en vivo: el flujo no arranco'),
     );
   }
 
-  Future<void> _teardownCamera() async {
+  Future<void> _teardownCamera() {
+    ++_cameraGeneration;
+    return _cameraOperations = _cameraOperations.then((_) => _closeCamera());
+  }
+
+  Future<void> _closeCamera() async {
     final c = _controller;
     _controller = null;
     if (c == null) return;
     try {
       if (c.value.isStreamingImages) await c.stopImageStream();
-    } catch (_) {}
+    } catch (e) {
+      Log.w(_tag, 'No se pudo detener el flujo', e);
+    }
     try {
       await c.dispose();
-    } catch (_) {}
+    } catch (e) {
+      Log.w(_tag, 'No se pudo cerrar la cámara', e);
+    }
   }
 
   // ------------------------------------------------------- deteccion en vivo
@@ -299,13 +333,18 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       if (w <= 0 || h <= 0) return;
 
       DetectorWorker.instance
-          .detect(luma, w, h, plane.bytesPerRow,
-              targetSize: _profile.detectorWorkSize)
+          .detect(
+            luma,
+            w,
+            h,
+            plane.bytesPerRow,
+            targetSize: _profile.detectorWorkSize,
+          )
           .then(_onQuadDetected)
           .catchError((Object e, StackTrace st) {
-        Log.w(_tag, 'Fallo analizando un fotograma', e, st);
-        return null;
-      });
+            Log.w(_tag, 'Fallo analizando un fotograma', e, st);
+            return null;
+          });
     } catch (e, st) {
       Log.w(_tag, 'Fotograma descartado', e, st);
     }
@@ -337,7 +376,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     }
   }
 
-  int get _sensorOrientation => _controller?.description.sensorOrientation ?? 90;
+  int get _sensorOrientation =>
+      _controller?.description.sensorOrientation ?? 90;
 
   /// Los fotogramas llegan en la orientacion del sensor; la vista previa ya
   /// esta girada, asi que giramos tambien el cuadrilatero detectado.
@@ -351,11 +391,11 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     final deg = ((_sensorOrientation % 360) + 360) % 360;
 
     Pt map(Pt p) => switch (deg) {
-          90 => Pt(h - p.y, p.x),
-          180 => Pt(w - p.x, h - p.y),
-          270 => Pt(p.y, w - p.x),
-          _ => p,
-        };
+      90 => Pt(h - p.y, p.x),
+      180 => Pt(w - p.x, h - p.y),
+      270 => Pt(p.y, w - p.x),
+      _ => p,
+    };
     final pts = q.points.map(map).toList();
     return Quad(pts[0], pts[1], pts[2], pts[3]);
   }
@@ -381,8 +421,12 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
     try {
       // Algunos dispositivos no permiten disparar con el flujo activo.
       if (c.value.isStreamingImages) {
-        await ErrorOrchestrator.guard('Pausando la vista previa',
-            c.stopImageStream, tag: _tag, notifyUser: false);
+        await ErrorOrchestrator.guard(
+          'Pausando la vista previa',
+          c.stopImageStream,
+          tag: _tag,
+          notifyUser: false,
+        );
       }
 
       final shot = await ErrorOrchestrator.guard<XFile>(
@@ -430,6 +474,7 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         final quad = await ImagePipeline.detectInJpeg(normalized.jpeg);
         return _session.add(
           normalized.jpeg,
+          originalBytes: raw,
           width: normalized.width,
           height: normalized.height,
           quad: initialDocumentQuad(
@@ -459,8 +504,10 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
       final allowed = _session.maxShots - _session.shots.length;
       final selection = files.take(allowed).toList();
       if (selection.length < files.length && mounted) {
-        showMessage(context,
-            'Solo caben ${selection.length} imagenes mas en esta tanda.');
+        showMessage(
+          context,
+          'Solo caben ${selection.length} imagenes mas en esta tanda.',
+        );
       }
 
       for (final f in selection) {
@@ -524,7 +571,8 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
         final discard = await confirm(
           context,
           title: 'Descartar la tanda',
-          message: 'Se perderan las ${_session.shots.length} paginas capturadas.',
+          message:
+              'Se perderan las ${_session.shots.length} paginas capturadas.',
           confirmLabel: 'Descartar',
           destructive: true,
         );
@@ -595,90 +643,90 @@ class _ScanScreenState extends State<ScanScreen> with WidgetsBindingObserver {
 
   /// Si la camara no arranca, la pantalla sigue siendo util: se puede importar.
   Widget _cameraErrorState(AppFailure failure) => Center(
-        child: Padding(
-          padding: const EdgeInsets.all(28),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
+    child: Padding(
+      padding: const EdgeInsets.all(28),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const Icon(
+            Icons.no_photography_outlined,
+            size: 48,
+            color: Colors.white54,
+          ),
+          const SizedBox(height: 16),
+          Text(
+            failure.message,
+            textAlign: TextAlign.center,
+            style: const TextStyle(color: Colors.white70),
+          ),
+          const SizedBox(height: 24),
+          Wrap(
+            spacing: 12,
+            alignment: WrapAlignment.center,
             children: [
-              const Icon(Icons.no_photography_outlined,
-                  size: 48, color: Colors.white54),
-              const SizedBox(height: 16),
-              Text(
-                failure.message,
-                textAlign: TextAlign.center,
-                style: const TextStyle(color: Colors.white70),
-              ),
-              const SizedBox(height: 24),
-              Wrap(
-                spacing: 12,
-                alignment: WrapAlignment.center,
-                children: [
-                  if (failure.retryable)
-                    FilledButton.icon(
-                      onPressed: _setupCamera,
-                      icon: const Icon(Icons.refresh),
-                      label: const Text('Reintentar'),
-                    ),
-                  OutlinedButton.icon(
-                    onPressed: _pickFromGallery,
-                    icon: const Icon(Icons.photo_library_outlined),
-                    label: const Text('Usar la galeria'),
-                  ),
-                ],
+              if (failure.retryable)
+                FilledButton.icon(
+                  onPressed: _setupCamera,
+                  icon: const Icon(Icons.refresh),
+                  label: const Text('Reintentar'),
+                ),
+              OutlinedButton.icon(
+                onPressed: _pickFromGallery,
+                icon: const Icon(Icons.photo_library_outlined),
+                label: const Text('Usar la galeria'),
               ),
             ],
           ),
-        ),
-      );
+        ],
+      ),
+    ),
+  );
 
   Widget _topBar() => SafeArea(
-        child: Align(
-          alignment: Alignment.topCenter,
-          child: Padding(
-            padding: const EdgeInsets.symmetric(horizontal: 8),
-            child: Row(
-              children: [
-                IconButton(
-                  icon: const Icon(Icons.close, color: Colors.white),
-                  onPressed: () => Navigator.maybePop(context),
-                ),
-                const Spacer(),
-                if (_controller != null) ...[
-                  IconButton(
-                    tooltip: 'Flash',
-                    icon: Icon(
-                      switch (_flash) {
-                        FlashMode.off => Icons.flash_off,
-                        FlashMode.auto => Icons.flash_auto,
-                        _ => Icons.flash_on,
-                      },
-                      color: Colors.white,
-                    ),
-                    onPressed: _toggleFlash,
-                  ),
-                  IconButton(
-                    tooltip: 'Captura automatica',
-                    icon: Icon(
-                      _autoCapture
-                          ? Icons.motion_photos_auto
-                          : Icons.motion_photos_off,
-                      color: _autoCapture
-                          ? Theme.of(context).colorScheme.primary
-                          : Colors.white,
-                    ),
-                    onPressed: () => setState(() {
-                      _autoCapture = !_autoCapture;
-                      // Al encenderla, la cuenta empieza de cero: asi el pulso
-                      // del dedo no dispara la foto en el mismo instante.
-                      _gate.reset();
-                    }),
-                  ),
-                ],
-              ],
+    child: Align(
+      alignment: Alignment.topCenter,
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 8),
+        child: Row(
+          children: [
+            IconButton(
+              icon: const Icon(Icons.close, color: Colors.white),
+              onPressed: () => Navigator.maybePop(context),
             ),
-          ),
+            const Spacer(),
+            if (_controller != null) ...[
+              IconButton(
+                tooltip: 'Flash',
+                icon: Icon(switch (_flash) {
+                  FlashMode.off => Icons.flash_off,
+                  FlashMode.auto => Icons.flash_auto,
+                  _ => Icons.flash_on,
+                }, color: Colors.white),
+                onPressed: _toggleFlash,
+              ),
+              IconButton(
+                tooltip: 'Captura automatica',
+                icon: Icon(
+                  _autoCapture
+                      ? Icons.motion_photos_auto
+                      : Icons.motion_photos_off,
+                  color: _autoCapture
+                      ? Theme.of(context).colorScheme.primary
+                      : Colors.white,
+                ),
+                onPressed: () => setState(() {
+                  _autoCapture = !_autoCapture;
+                  // Al encenderla, la cuenta empieza de cero: asi el pulso
+                  // del dedo no dispara la foto en el mismo instante.
+                  _gate.reset();
+                }),
+              ),
+            ],
+          ],
         ),
-      );
+      ),
+    ),
+  );
 
   Widget _bottomBar() {
     final shots = _session.shots;

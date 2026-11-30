@@ -64,29 +64,31 @@ Future<void> importImages(
   }
 
   final session = ScanSession();
-  final built = await runWithProgress<int>(
-    context,
-    'Preparando imagenes...',
-    (setMessage) async {
-      var ok = 0;
-      for (var i = 0; i < selection.length; i++) {
-        setMessage('Analizando ${i + 1} de ${selection.length}...');
-        final added = await ErrorOrchestrator.guard(
-          'Importando la imagen ${i + 1}',
-          () => _addFromFile(session, selection[i]),
-          tag: _tag,
-          notifyUser: false,
-        );
-        if (added == true) ok++;
-      }
-      return ok;
-    },
-  );
+  final built = await runWithProgress<int>(context, 'Preparando imagenes...', (
+    setMessage,
+  ) async {
+    var ok = 0;
+    for (var i = 0; i < selection.length; i++) {
+      setMessage('Analizando ${i + 1} de ${selection.length}...');
+      final added = await ErrorOrchestrator.guard(
+        'Importando la imagen ${i + 1}',
+        () => _addFromFile(session, selection[i]),
+        tag: _tag,
+        notifyUser: false,
+      );
+      if (added == true) ok++;
+    }
+    return ok;
+  });
 
   if (built == null || built == 0) {
     unawaited(session.dispose());
     if (context.mounted) {
-      showMessage(context, 'No se ha podido importar ninguna imagen.', error: true);
+      showMessage(
+        context,
+        'No se ha podido importar ninguna imagen.',
+        error: true,
+      );
     }
     return;
   }
@@ -115,6 +117,7 @@ Future<bool> _addFromFile(ScanSession session, XFile file) async {
   final quad = await ImagePipeline.detectInJpeg(normalized.jpeg);
   await session.add(
     normalized.jpeg,
+    originalBytes: raw,
     width: normalized.width,
     height: normalized.height,
     quad: initialDocumentQuad(

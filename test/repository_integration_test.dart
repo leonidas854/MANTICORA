@@ -8,11 +8,13 @@ import 'package:manticora/data/repositories/document_repository.dart';
 import 'package:manticora/data/repositories/storage_service.dart';
 import 'package:manticora/imaging/filters.dart';
 import 'package:manticora/imaging/geometry.dart';
+import 'package:manticora/features/scan/scan_session.dart';
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
 /// Redirige el almacenamiento de la app a una carpeta temporal de la prueba.
-class _TempPathProvider extends PathProviderPlatform with MockPlatformInterfaceMixin {
+class _TempPathProvider extends PathProviderPlatform
+    with MockPlatformInterfaceMixin {
   _TempPathProvider(this.root);
   final String root;
 
@@ -24,8 +26,14 @@ class _TempPathProvider extends PathProviderPlatform with MockPlatformInterfaceM
   Future<String?> getApplicationSupportPath() async => root;
 }
 
-Uint8List _fakeJpeg([int size = 512]) =>
-    Uint8List.fromList([0xFF, 0xD8, 0xFF, ...List.filled(size, 0x20), 0xFF, 0xD9]);
+Uint8List _fakeJpeg([int size = 512]) => Uint8List.fromList([
+  0xFF,
+  0xD8,
+  0xFF,
+  ...List.filled(size, 0x20),
+  0xFF,
+  0xD9,
+]);
 
 void main() {
   late Directory temp;
@@ -47,7 +55,10 @@ void main() {
     if (await temp.exists()) await temp.delete(recursive: true);
   });
 
-  Future<String> makeDocument({String title = 'Documento', int pages = 1}) async {
+  Future<String> makeDocument({
+    String title = 'Documento',
+    int pages = 1,
+  }) async {
     final doc = await repo.createDocument(title: title);
     for (var i = 0; i < pages; i++) {
       await repo.addPage(
@@ -61,6 +72,68 @@ void main() {
     }
     return doc.id;
   }
+
+  test(
+    'original bytes survive normalization, save, reopen and reediting',
+    () async {
+      final raw = Uint8List.fromList([
+        137,
+        80,
+        78,
+        71,
+        13,
+        10,
+        26,
+        10,
+        7,
+        8,
+        9,
+      ]);
+      final working = _fakeJpeg(123);
+      final session = ScanSession();
+      final shot = await session.add(
+        working,
+        originalBytes: raw,
+        width: 80,
+        height: 100,
+      );
+      expect(await shot.readOriginal(), raw);
+      expect(await shot.readWorking(), working);
+      final doc = await repo.createDocument(title: 'Original intacto');
+      final page = await repo.addPage(
+        documentId: doc.id,
+        originalJpeg: await shot.readOriginal(),
+        workingJpeg: await shot.readWorking(),
+        processedJpeg: _fakeJpeg(42),
+        thumbnailJpeg: _fakeJpeg(12),
+        sourceWidth: shot.width,
+        sourceHeight: shot.height,
+      );
+      await session.dispose();
+      await AppDatabase.instance.close();
+      final loaded = (await repo.getDocument(doc.id))!.pages.single;
+      expect(loaded.originalSha256, hasLength(64));
+      expect(loaded.sourceWidth, 80);
+      expect(loaded.sourceHeight, 100);
+      expect(
+        await (await repo.absoluteFile(loaded.originalFile)).readAsBytes(),
+        raw,
+      );
+      expect(
+        await (await repo.absoluteFile(loaded.editingFile)).readAsBytes(),
+        working,
+      );
+      await repo.replacePageImage(
+        page,
+        processedJpeg: _fakeJpeg(77),
+        thumbnailJpeg: _fakeJpeg(10),
+      );
+      expect(
+        await (await repo.absoluteFile(loaded.originalFile)).readAsBytes(),
+        raw,
+      );
+    },
+  );
 
   group('Documentos', () {
     test('crear un documento lo deja listado', () async {
@@ -112,39 +185,47 @@ void main() {
 
       expect(doc!.pages, hasLength(2));
       expect(doc.pages.map((p) => p.position), [0, 1]);
-      expect(await file.exists(), isFalse, reason: 'el fichero deberia borrarse');
+      expect(
+        await file.exists(),
+        isFalse,
+        reason: 'el fichero deberia borrarse',
+      );
     });
 
-    test('reeditar una pagina invalida el OCR, sus cajas y el indice de busqueda',
-        () async {
-      final id = await makeDocument(title: 'Documento neutro');
-      var page = (await repo.getDocument(id))!.pages.single;
-      await repo.setOcrText(
-        page.id,
-        id,
-        'palabraunica reconocida antes de editar',
-        boxesJson: '[{"t":"palabraunica","x":1,"y":2,"w":3,"h":4}]',
-      );
-      page = (await repo.getDocument(id))!.pages.single;
-      expect(await repo.listDocuments(query: 'palabraunica'), hasLength(1));
+    test(
+      'reeditar una pagina invalida el OCR, sus cajas y el indice de busqueda',
+      () async {
+        final id = await makeDocument(title: 'Documento neutro');
+        var page = (await repo.getDocument(id))!.pages.single;
+        await repo.setOcrText(
+          page.id,
+          id,
+          'palabraunica reconocida antes de editar',
+          boxesJson: '[{"t":"palabraunica","x":1,"y":2,"w":3,"h":4}]',
+        );
+        page = (await repo.getDocument(id))!.pages.single;
+        expect(await repo.listDocuments(query: 'palabraunica'), hasLength(1));
 
-      await repo.replacePageImage(
-        page,
-        processedJpeg: _fakeJpeg(700),
-        thumbnailJpeg: _fakeJpeg(140),
-        filter: ScanFilter.grayscale,
-      );
+        await repo.replacePageImage(
+          page,
+          processedJpeg: _fakeJpeg(700),
+          thumbnailJpeg: _fakeJpeg(140),
+          filter: ScanFilter.grayscale,
+        );
 
-      final refreshed = (await repo.getDocument(id))!;
-      expect(refreshed.pages.single.ocrText, isNull);
-      expect(refreshed.pages.single.ocrBoxes, isNull);
-      expect(refreshed.combinedText, isEmpty);
-      expect(await repo.listDocuments(query: 'palabraunica'), isEmpty,
-          reason: 'el FTS no debe conservar texto de una imagen anterior');
-    });
+        final refreshed = (await repo.getDocument(id))!;
+        expect(refreshed.pages.single.ocrText, isNull);
+        expect(refreshed.pages.single.ocrBoxes, isNull);
+        expect(refreshed.combinedText, isEmpty);
+        expect(
+          await repo.listDocuments(query: 'palabraunica'),
+          isEmpty,
+          reason: 'el FTS no debe conservar texto de una imagen anterior',
+        );
+      },
+    );
 
-    test('sin conservar original guarda una base neutra para no recortar dos veces',
-        () async {
+    test('sin conservar original guarda una base neutra para no recortar dos veces', () async {
       final doc = await repo.createDocument(title: 'Sin originales');
       final original = _fakeJpeg(600);
       final processed = _fakeJpeg(900);
@@ -164,12 +245,21 @@ void main() {
       );
 
       final storedOriginal = await repo.absoluteFile(page.originalFile);
-      expect(await storedOriginal.readAsBytes(), processed,
-          reason: 'la base editable debe ser exactamente la salida ya procesada');
-      expect(page.quad, isNull,
-          reason: 'volver a aplicar el quad recortaria por segunda vez');
-      expect(page.filter, ScanFilter.original,
-          reason: 'el filtro ya esta horneado en la base editable');
+      expect(
+        await storedOriginal.readAsBytes(),
+        processed,
+        reason: 'la base editable debe ser exactamente la salida ya procesada',
+      );
+      expect(
+        page.quad,
+        isNull,
+        reason: 'volver a aplicar el quad recortaria por segunda vez',
+      );
+      expect(
+        page.filter,
+        ScanFilter.original,
+        reason: 'el filtro ya esta horneado en la base editable',
+      );
       expect(page.adjustments.isIdentity, isTrue);
       expect(page.rotation, 0, reason: 'el giro ya esta horneado en la imagen');
 

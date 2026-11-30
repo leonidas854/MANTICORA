@@ -11,7 +11,7 @@ import '../../data/models/models.dart';
 import '../../data/repositories/document_repository.dart';
 import '../../data/repositories/storage_service.dart';
 import '../../export/media_export_service.dart';
-import '../../export/pdf_tools.dart';
+import '../../import/pdf_content.dart';
 import '../../imaging/ocr_service.dart';
 import '../../import/source_document.dart';
 import 'slide_image.dart';
@@ -21,11 +21,11 @@ enum MediaSourceKind { scan, pdf, word, presentation }
 
 extension MediaSourceKindLabel on MediaSourceKind {
   String get label => switch (this) {
-        MediaSourceKind.scan => 'Documento escaneado',
-        MediaSourceKind.pdf => 'PDF',
-        MediaSourceKind.word => 'Word',
-        MediaSourceKind.presentation => 'Diapositivas',
-      };
+    MediaSourceKind.scan => 'Documento escaneado',
+    MediaSourceKind.pdf => 'PDF',
+    MediaSourceKind.word => 'Word',
+    MediaSourceKind.presentation => 'Diapositivas',
+  };
 }
 
 /// Paginas ya listas para [MediaExportService], con sus imagenes en disco.
@@ -108,7 +108,9 @@ abstract final class MediaSourceLoader {
       final image = await repository.pageFile(page);
 
       if (!page.hasOcr && runOcrIfMissing && await image.exists()) {
-        onProgress?.call('Leyendo la pagina ${i + 1} de ${doc.pages.length}...');
+        onProgress?.call(
+          'Leyendo la pagina ${i + 1} de ${doc.pages.length}...',
+        );
         final text = await _recognize(image);
         if (text != null && text.text.trim().isNotEmpty) {
           await ErrorOrchestrator.guard(
@@ -126,11 +128,13 @@ abstract final class MediaSourceLoader {
         }
       }
 
-      pages.add(MediaPageInput(
-        title: '',
-        text: page.ocrText ?? '',
-        imageFile: await image.exists() ? image : null,
-      ));
+      pages.add(
+        MediaPageInput(
+          title: '',
+          text: page.ocrText ?? '',
+          imageFile: await image.exists() ? image : null,
+        ),
+      );
     }
 
     return MediaSourceContent(
@@ -162,23 +166,24 @@ abstract final class MediaSourceLoader {
     final type = SourceDocumentReader.detectType(bytes, fileName: name);
     return switch (type) {
       SourceDocumentType.pdf => _fromPdf(
-          bytes,
-          name,
-          needImages: needImages,
-          onProgress: onProgress,
-        ),
+        bytes,
+        name,
+        needImages: needImages,
+        onProgress: onProgress,
+      ),
       SourceDocumentType.word || SourceDocumentType.presentation => _fromOffice(
-          bytes,
-          name,
-          needImages: needImages,
-          onProgress: onProgress,
-        ),
+        bytes,
+        name,
+        needImages: needImages,
+        onProgress: onProgress,
+      ),
       SourceDocumentType.unknown => throw const AppFailure(
-          kind: FailureKind.document,
-          message: 'Solo se pueden convertir PDF, Word (.docx) y '
-              'PowerPoint (.pptx).',
-          retryable: false,
-        ),
+        kind: FailureKind.document,
+        message:
+            'Solo se pueden convertir PDF, Word (.docx) y '
+            'PowerPoint (.pptx).',
+        retryable: false,
+      ),
     };
   }
 
@@ -188,63 +193,40 @@ abstract final class MediaSourceLoader {
     required bool needImages,
     void Function(String message)? onProgress,
   }) async {
-    onProgress?.call('Leyendo el PDF...');
-    final extracted = PdfTools.extractText(bytes)
-        .map(PdfTools.normalizeExtractedText)
-        .toList();
-
-    List<File> images = const [];
-    Directory? work;
-    if (needImages) {
-      work = await _newWorkDirectory();
-      onProgress?.call('Preparando las paginas...');
-      final rasters = await PdfTools.rasterize(
-        bytes,
-        onPage: (done) => onProgress?.call('Pagina $done del PDF...'),
-      );
-      images = await _writeAll(
-        work,
-        [for (final raster in rasters) raster.jpeg],
-        extension: 'jpg',
-      );
-    }
-
-    // Un PDF escaneado no tiene texto que extraer: si ya se han rasterizado
-    // las paginas para el video, se aprovechan para reconocerlo.
-    final total = extracted.fold(0, (sum, text) => sum + text.trim().length);
-    if (total < 16 && images.isNotEmpty) {
-      for (var i = 0; i < images.length; i++) {
-        onProgress?.call('Reconociendo el texto ${i + 1} de ${images.length}...');
-        final result = await _recognize(images[i]);
-        if (result == null) break;
-        while (extracted.length <= i) {
-          extracted.add('');
-        }
-        extracted[i] = result.text;
-      }
-    }
-
-    final count = needImages ? images.length : extracted.length;
-    if (count == 0) {
-      throw const AppFailure(
-        kind: FailureKind.pdf,
-        message: 'No se ha podido leer ninguna pagina de ese PDF.',
-        retryable: false,
-      );
-    }
-
-    return MediaSourceContent(
-      title: p.basenameWithoutExtension(fileName),
-      kind: MediaSourceKind.pdf,
-      workDir: work,
-      pages: [
-        for (var i = 0; i < count; i++)
-          MediaPageInput(
-            text: i < extracted.length ? extracted[i] : '',
-            imageFile: i < images.length ? images[i] : null,
-          ),
-      ],
+    final pages = await PdfContentReader().read(
+      bytes,
+      keepImages: needImages,
+      onProgress: onProgress,
     );
+    Directory? work;
+    try {
+      final images = <File>[];
+      if (needImages) {
+        work = await _newWorkDirectory();
+        images.addAll(
+          await _writeAll(work, [
+            for (final page in pages) page.image!.jpeg,
+          ], extension: 'jpg'),
+        );
+      }
+      return MediaSourceContent(
+        title: p.basenameWithoutExtension(fileName),
+        kind: MediaSourceKind.pdf,
+        workDir: work,
+        pages: [
+          for (var i = 0; i < pages.length; i++)
+            MediaPageInput(
+              text: pages[i].text,
+              imageFile: needImages ? images[i] : null,
+            ),
+        ],
+      );
+    } catch (_) {
+      if (work != null && await work.exists()) {
+        await work.delete(recursive: true);
+      }
+      rethrow;
+    }
   }
 
   static Future<MediaSourceContent> _fromOffice(
@@ -309,11 +291,11 @@ abstract final class MediaSourceLoader {
   // ------------------------------------------------------------------ apoyos
 
   static Future<OcrResult?> _recognize(File image) => ErrorOrchestrator.guard(
-        'Reconociendo el texto',
-        () => OcrService.instance.recognizeFile(image.path),
-        tag: _tag,
-        notifyUser: false,
-      );
+    'Reconociendo el texto',
+    () => OcrService.instance.recognizeFile(image.path),
+    tag: _tag,
+    notifyUser: false,
+  );
 
   static Future<Directory> _newWorkDirectory() async {
     final base = await StorageService.instance.tmpDir;

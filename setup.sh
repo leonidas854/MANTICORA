@@ -56,6 +56,9 @@ export PATH="$FLUTTER_ROOT/bin:$ANDROID_SDK/platform-tools:$ANDROID_SDK/cmdline-
 export PUB_CACHE="${PUB_CACHE:-$HOME/.pub-cache}"
 export GRADLE_USER_HOME="${GRADLE_USER_HOME:-$HOME/.gradle}"
 
+# Reutiliza el OCR instalado por `setup.sh ocr` para pruebas y ejecuciones.
+source "$PROJECT_DIR/tool/local-env.sh"
+
 # ============================================================ TOOLCHAIN
 phase_toolchain() {
   step "1/5  Comprobando requisitos base"
@@ -259,7 +262,7 @@ phase_run() {
 
   # 'run linux' fuerza el escritorio; util para iterar rapido en la interfaz.
   if [ "${2:-}" = "linux" ] || [ "${RUN_TARGET:-}" = "linux" ]; then
-    warn "Ejecutando en Linux: no hay camara ni OCR (son plugins de movil)"
+    warn "Ejecutando en Linux: importar imagenes; OCR disponible con Tesseract"
     info "Se puede importar desde la galeria para probar el resto del flujo"
     flutter run -d linux
     return $?
@@ -380,16 +383,12 @@ phase_ocr() {
     ok "Instalado en $prefix"
   fi
 
-  # El bloque del entorno ya lo escribe phase_toolchain; aqui solo se avisa.
+  source "$PROJECT_DIR/tool/local-env.sh"
   cat <<EOF
 
-  Anade esto a tu ~/.zshenv (o ~/.bashrc) para que la app y las pruebas lo vean:
-
-    export PATH="$prefix/usr/bin:\$PATH"
-    export LD_LIBRARY_PATH="$prefix/usr/lib:\${LD_LIBRARY_PATH:-}"
-    export TESSDATA_PREFIX="$prefix/usr/share/tessdata"
-
-  Para quitarlo: rm -rf $prefix
+  ./setup.sh test y ./setup.sh run linux activan este motor automaticamente.
+  Para ejecutar Flutter directamente en esta terminal:
+    source "$PROJECT_DIR/tool/local-env.sh"
 
 EOF
 }
@@ -429,5 +428,11 @@ case "${1:-all}" in
   test)      step "Pruebas"; cd "$PROJECT_DIR" && flutter test ;;
   *) die "Fase desconocida: $1 (usa: toolchain|project|doctor|clean|test|build|run|install|corpus|ocr|emulator)" ;;
 esac
+
+phase_status=$?
+if [ "$phase_status" -ne 0 ]; then
+  err "La fase ${1:-all} fallo (codigo $phase_status). Revisa el registro anterior."
+  exit "$phase_status"
+fi
 
 printf "\n%s  Listo. Abre una terminal NUEVA (o: source ~/.zshenv) para tener flutter en el PATH.%s\n" "$C_G" "$C_0"

@@ -21,10 +21,10 @@ class AppDatabase {
 
   static const _tag = 'BaseDatos';
   static const _dbName = 'manticora.db';
-  static const _version = 1;
+  static const _version = 2;
 
   Database? _db;
-  Completer<Database>? _opening;
+  Future<Database>? _opening;
   bool _ftsAvailable = false;
   static bool _ffiReady = false;
 
@@ -33,25 +33,19 @@ class AppDatabase {
 
   /// Devuelve la base abierta. Varias llamadas simultaneas comparten la misma
   /// apertura en lugar de abrirla dos veces.
-  Future<Database> get database async {
+  Future<Database> get database {
     final open = _db;
-    if (open != null) return open;
+    if (open != null) return Future.value(open);
     final pending = _opening;
-    if (pending != null) return pending.future;
-
-    final completer = Completer<Database>();
-    _opening = completer;
-    try {
-      final db = await _open();
-      _db = db;
-      completer.complete(db);
-      return db;
-    } catch (e, st) {
-      completer.completeError(e, st);
-      rethrow;
-    } finally {
-      _opening = null;
-    }
+    if (pending != null) return pending;
+    return _opening = _open()
+        .then((db) {
+          _db = db;
+          return db;
+        })
+        .whenComplete(() {
+          _opening = null;
+        });
   }
 
   /// En escritorio (Linux, Windows, macOS) `sqflite` no trae implementacion
@@ -86,15 +80,18 @@ class AppDatabase {
     try {
       return await _openAt(path);
     } catch (e, st) {
-      // Una base corrupta dejaria la app inservible para siempre. Se hace copia
-      // del fichero dañado y se empieza de cero: se pierden los metadatos, pero
-      // las imagenes siguen en disco y la app vuelve a arrancar.
       Log.e(_tag, 'No se pudo abrir la base de datos', e, st);
-      final recovered = await _recover(path);
+      // SQLITE_CORRUPT / SQLITE_NOTADB. Disk, permission and version errors
+      // must never trigger replacement of a potentially healthy library.
+      final code = e is DatabaseException ? e.getResultCode() : null;
+      final corrupt = code != null && {11, 26}.contains(code & 0xff);
+      final recovered = corrupt && await _recover(path);
       if (!recovered) {
         throw AppFailure(
           kind: FailureKind.database,
-          message: 'No se ha podido abrir la base de datos de la aplicacion.',
+          message:
+              'No se ha podido abrir la biblioteca. Los datos se han '
+              'conservado; comprueba el espacio, los permisos y la versión de la app.',
           cause: e,
           stackTrace: st,
           retryable: false,
@@ -117,40 +114,70 @@ class AppDatabase {
   }
 
   Future<Database> _openAt(String path) => openDatabase(
-        path,
-        version: _version,
-        onConfigure: (db) async {
-          await db.execute('PRAGMA foreign_keys = ON');
-          // WAL reduce los bloqueos y aguanta mejor un cierre inesperado.
-          await db.rawQuery('PRAGMA journal_mode = WAL');
-        },
-        onCreate: (db, v) async {
-          Log.i(_tag, 'Creando el esquema (version $v)');
-          await _createSchema(db);
-        },
-        onUpgrade: (db, from, to) async {
-          Log.i(_tag, 'Migrando de la version $from a la $to');
-        },
-        onOpen: (db) async {
-          _ftsAvailable = await _ensureFts(db);
-          Log.i(_tag, 'Base de datos abierta. FTS5: $_ftsAvailable');
-        },
+    path,
+    version: _version,
+    onConfigure: (db) async {
+      await db.execute('PRAGMA foreign_keys = ON');
+      // WAL reduce los bloqueos y aguanta mejor un cierre inesperado.
+      await db.rawQuery('PRAGMA journal_mode = WAL');
+    },
+    onCreate: (db, v) async {
+      Log.i(_tag, 'Creando el esquema (version $v)');
+      await _createSchema(db);
+    },
+    onUpgrade: (db, from, to) async {
+      Log.i(_tag, 'Migrando de la version $from a la $to');
+      if (from < 2) {
+        await db.execute('ALTER TABLE pages ADD COLUMN working_file TEXT');
+        await db.execute('ALTER TABLE pages ADD COLUMN original_sha256 TEXT');
+        await db.execute(
+          'ALTER TABLE pages ADD COLUMN source_width INTEGER NOT NULL DEFAULT 0',
+        );
+        await db.execute(
+          'ALTER TABLE pages ADD COLUMN source_height INTEGER NOT NULL DEFAULT 0',
+        );
+      }
+    },
+    onDowngrade: (db, from, to) async {
+      throw AppFailure(
+        kind: FailureKind.database,
+        message:
+            'La biblioteca pertenece a una versión más nueva de '
+            'Manticora. Abre los datos con esa versión.',
+        retryable: false,
       );
+    },
+    onOpen: (db) async {
+      _ftsAvailable = await _ensureFts(db);
+      Log.i(_tag, 'Base de datos abierta. FTS5: $_ftsAvailable');
+    },
+  );
 
   Future<bool> _recover(String path) async {
     try {
-      final file = File(path);
-      if (await file.exists()) {
-        final backup = File('$path.corrupta');
-        if (await backup.exists()) await backup.delete();
-        await file.rename(backup.path);
-        Log.w(_tag, 'Base de datos dañada movida a ${backup.path}');
+      final originals = <File>[];
+      for (final suffix in ['', '-wal', '-shm']) {
+        final file = File('$path$suffix');
+        if (await file.exists()) originals.add(file);
       }
-      // Los ficheros auxiliares de WAL tambien estorban.
-      for (final suffix in ['-wal', '-shm']) {
-        final aux = File('$path$suffix');
-        if (await aux.exists()) await aux.delete();
+      if (originals.isEmpty) return false;
+      final backup = await File(path).parent.createTemp('manticora-recovery-');
+      // Copy the entire set before removing anything, including WAL data.
+      // A unique directory preserves every previous recovery attempt.
+      for (final file in originals) {
+        final copy = await file.copy(
+          p.join(backup.path, p.basename(file.path)),
+        );
+        if (await copy.length() != await file.length()) return false;
       }
+      for (final file in originals) {
+        await file.delete();
+      }
+      Log.w(
+        _tag,
+        'Biblioteca dañada respaldada en ${backup.path}; '
+        'se abrirá una biblioteca nueva. Los originales se conservan en disco.',
+      );
       return true;
     } catch (e, st) {
       Log.e(_tag, 'Fallo la recuperacion de la base de datos', e, st);
@@ -185,6 +212,10 @@ class AppDatabase {
         document_id    TEXT NOT NULL REFERENCES documents(id) ON DELETE CASCADE,
         position       INTEGER NOT NULL,
         original_file  TEXT NOT NULL,
+        working_file   TEXT,
+        original_sha256 TEXT,
+        source_width   INTEGER NOT NULL DEFAULT 0,
+        source_height  INTEGER NOT NULL DEFAULT 0,
         processed_file TEXT NOT NULL,
         thumb_file     TEXT NOT NULL,
         quad           TEXT,
@@ -197,8 +228,12 @@ class AppDatabase {
         ocr_boxes      TEXT
       )''');
     batch.execute('CREATE INDEX idx_pages_doc ON pages(document_id, position)');
-    batch.execute('CREATE INDEX idx_docs_folder ON documents(folder_id, deleted_at)');
-    batch.execute('CREATE INDEX idx_docs_updated ON documents(updated_at DESC)');
+    batch.execute(
+      'CREATE INDEX idx_docs_folder ON documents(folder_id, deleted_at)',
+    );
+    batch.execute(
+      'CREATE INDEX idx_docs_updated ON documents(updated_at DESC)',
+    );
     batch.execute('CREATE INDEX idx_docs_deleted ON documents(deleted_at)');
     await batch.commit(noResult: true);
   }
@@ -226,7 +261,11 @@ class AppDatabase {
     try {
       final db = await database;
       await db.delete('docs_fts', where: 'doc_id = ?', whereArgs: [docId]);
-      await db.insert('docs_fts', {'doc_id': docId, 'title': title, 'body': body});
+      await db.insert('docs_fts', {
+        'doc_id': docId,
+        'title': title,
+        'body': body,
+      });
     } catch (e) {
       Log.w(_tag, 'No se pudo reindexar el documento $docId', e);
     }

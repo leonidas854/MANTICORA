@@ -18,8 +18,9 @@ import '../../imaging/geometry.dart';
 class CapturedShot {
   /// Ruta absoluta del original en la carpeta temporal de la sesion.
   final String originalPath;
+  final String? workingPath;
 
-  /// Tamano de la imagen original en pixeles.
+  /// Tamaño de la copia normalizada: espacio de coordenadas del recorte.
   final int width, height;
 
   Quad? quad;
@@ -33,6 +34,7 @@ class CapturedShot {
 
   CapturedShot({
     required this.originalPath,
+    this.workingPath,
     required this.width,
     required this.height,
     this.quad,
@@ -61,10 +63,15 @@ class CapturedShot {
     }
   }
 
+  Future<Uint8List> readWorking() =>
+      File(workingPath ?? originalPath).readAsBytes();
+
   Future<void> deleteFile() async {
     try {
       final f = file;
       if (await f.exists()) await f.delete();
+      final work = workingPath;
+      if (work != null && await File(work).exists()) await File(work).delete();
     } catch (e) {
       Log.w('Escaneo', 'No se pudo borrar el temporal $originalPath', e);
     }
@@ -94,6 +101,7 @@ class ScanSession {
   /// Guarda una captura en disco y la anade a la tanda.
   Future<CapturedShot> add(
     Uint8List jpeg, {
+    Uint8List? originalBytes,
     required int width,
     required int height,
     Quad? quad,
@@ -106,13 +114,27 @@ class ScanSession {
       );
     }
     final dir = await _sessionDir();
-    final path = p.join(dir.path, 'shot_${shots.length}_'
-        '${DateTime.now().microsecondsSinceEpoch}.jpg');
+    final path = p.join(
+      dir.path,
+      'shot_${shots.length}_'
+      '${DateTime.now().microsecondsSinceEpoch}.jpg',
+    );
     final file = File(path);
-    await file.writeAsBytes(jpeg, flush: true);
+    await file.writeAsBytes(originalBytes ?? jpeg, flush: true);
+    String? workingPath;
+    if (originalBytes != null) {
+      workingPath = '$path.working.jpg';
+      try {
+        await File(workingPath).writeAsBytes(jpeg, flush: true);
+      } catch (_) {
+        await file.delete();
+        rethrow;
+      }
+    }
 
     final shot = CapturedShot(
       originalPath: path,
+      workingPath: workingPath,
       width: width,
       height: height,
       quad: quad,
